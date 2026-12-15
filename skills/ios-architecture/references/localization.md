@@ -3,7 +3,7 @@
 Use String Catalogs in the app and in each package, and load package strings from the package bundle.
 
 - Use `Localizable.xcstrings` for UI text and `InfoPlist.xcstrings` for permission purpose strings and the display name.
-- Set `defaultLocalization` in each `Package.swift` that has resources.
+- Set `defaultLocalization` in each `Package.swift` with localized resources, including String Catalogs and `.lproj` directories. Copying a nonlocalized test fixture does not require it.
 - In a package, load strings with `#bundle` or `.module`. Do not use `.main`, because it points to the app bundle.
 - Generated String Catalog symbols are `internal`. If another package needs a string, expose a `public` API that returns `LocalizedStringResource`.
 - Use plural and device variations in the catalog. Do not build plural strings in code.
