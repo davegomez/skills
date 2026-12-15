@@ -96,3 +96,61 @@ contains 'Kit/Package.swift:1: default-localization:'
 printf 'let package = Package(name: "Kit", defaultLocalization: "en")\n' >>"$p/Kit/Package.swift"
 run 0 "$p" Kit/Package.swift
 printf 'ok: copied fixtures versus localized resources\n'
+
+# A clean CI checkout has commits but no worktree changes. Also exercise a monorepo subdirectory.
+repo=$work/repo
+app=$repo/apps/mobile
+mkdir -p "$app"
+git init -q "$repo"
+commit_fixture() {
+  git -C "$repo" add .
+  git -C "$repo" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm fixture --no-gpg-sign
+}
+printf 'let a = Font.system(size: 10)\n' >"$app/Text.swift"
+printf 'let b = Font.system(size: 12)\n' >"$repo/Other.swift"
+commit_fixture
+base=$(git -C "$repo" rev-parse HEAD)
+printf '// shifted\nlet a = Font.system(size: 10)\n' >"$app/Text.swift"
+commit_fixture
+run 0 --since "$base" "$app"
+contains 'existing: Text.swift:2: fixed-font-size:'
+rejects 'Other.swift'
+run 1 --audit "$app"
+contains 'Text.swift:2: fixed-font-size:'
+rejects 'existing:'
+printf 'let a = Font.system(size: 11)\n' >"$app/Text.swift"
+commit_fixture
+run 1 --since "$base" "$app"
+contains 'Text.swift:1: fixed-font-size:'
+rejects 'existing:'
+run 2 --since no-such-branch "$app" 2>/dev/null
+run 0 --since HEAD "$repo"
+contains 'existing: Other.swift:1: fixed-font-size:'
+printf 'let new = Font.system(size: 13)\n' >"$app/New.swift"
+run 1 --since HEAD "$app"
+contains 'New.swift:1: fixed-font-size:'
+rm "$app/New.swift"
+printf 'let a = Font.system(size: 11)\nlet b = Font.system(size: 11)\n' >"$app/Text.swift"
+git -C "$repo" add apps/mobile/Text.swift
+before=$(git -C "$repo" write-tree)
+run 1 --since HEAD "$app"
+contains 'existing: Text.swift:1: fixed-font-size:'
+contains 'Text.swift:2: fixed-font-size:'
+[ "$before" = "$(git -C "$repo" write-tree)" ]
+printf 'ok: PR comparison, line movement, replacement, invalid base and whole-project audit\n'
+
+printf 'print("diagnostic")\n' >"$app/Log.swift"
+commit_fixture
+run 1 --since HEAD "$app"
+contains 'Log.swift:1: print-log:'
+rejects 'existing: Log.swift:'
+printf 'func receive(_ url: URL) { onOpenURL { _ in } }\n' >"$app/Link.swift"
+commit_fixture
+run 1 --since HEAD~1 "$app"
+contains 'pending: Link.swift: check-trust-boundary-input:'
+printf 'Ignored.swift\n' >"$app/.gitignore"
+cp "$app/Link.swift" "$app/Ignored.swift"
+run 1 --audit "$app"
+contains 'pending: Link.swift: check-trust-boundary-input:'
+rejects 'pending: Ignored.swift:'
+printf 'ok: protected findings and pending decisions remain blocking\n'
