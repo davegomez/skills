@@ -38,6 +38,10 @@ Examples: Do not cache a token in `UserDefaults` to save a Keychain read. Do not
 
 The scripts are in the `scripts/` folder of this skill's base directory. Run each one as `<skill-dir>/scripts/<name>`, where `<skill-dir>` is that base directory. Each script has `--help`. A script result wins over your own judgment.
 
+**Review scope.** For a pull request, run `scripts/check --since <base-ref> <project-dir>` with the base history fetched. It lists unchanged non-security findings as `existing:` and checks decisions on changed files, including committed work. New findings, protected findings and pending decisions block the review. For a repository audit, run `scripts/check --audit <project-dir>`. This also runs the decisions on unchanged source files and can make many Jev requests. Use the normal `check` command for local edits.
+
+**Generated bindings.** For `generated:` lines, regenerate the Swift sources with the pinned toolchain and compare them byte for byte. Stop on differences. Review the generator's handle lifetime, locking and log contents instead of editing its output. The checker distinguishes only known UniFFI glue. Other logs and unsafe declarations still go through the normal rules.
+
 **Escalation.** `route`, `check`, and `migration-sort` print 1 `pending:` line for each open decision. A pending decision is open work, as a violation is, also when the script exits 1. Do the `next:` action of each `pending:` line:
 
 - **`escalate=fallback`:** start a subagent on the smallest model of your own model family for `tier=small`, or on the mid-size model of your family for `tier=medium`. Give it only the `request` object, and require the answer in the same labels. The subagent answers, not the main context. Only this subagent can clear a security or privacy decision. When no subagent can run, the decision stays pending; name it for the user in your reply.
@@ -54,7 +58,7 @@ The scripts are in the `scripts/` folder of this skill's base directory. Run eac
 5. **Read.** Read each reference that `route` prints or a row matches, in full, and only those references.
 6. **Apply.** Write or review the change against the rules of each matched reference. Change a default only when a _threshold_ in [deviations](references/deviations.md) applies, and name that threshold in the reply. A default change with no matching threshold is _out of bounds_.
 7. **Out of bounds.** For each out-of-bounds concern, research the industry standard in primary sources: Apple developer documentation, the Human Interface Guidelines, Swift Evolution proposals, and WWDC sessions. Choose the pattern that keeps the invariants and follows the priority order. Write a short _decision record_ in the repository's decision record folder, for example `docs/adr/`. Record the problem, the pattern, the sources, and the priority the pattern serves. The step is complete when each out-of-bounds concern has a decision record with sources, named in the reply.
-8. **Check.** Before you report done, run `scripts/check <project-dir>`, do the `next:` action of each `pending:` line, and run `check` again. Check the diff against each rule of each matched reference that the script does not examine (`scripts/check --rules` lists the rules it examines). The work is complete when the last line of `check` starts with `check: 0 violations, 0 pending decisions`, and each other rule is met or the reply names the rule and why it does not apply.
+8. **Check.** Before you report done, run `scripts/check <project-dir>` with the review scope above, do the `next:` action of each `pending:` line, and run `check` again. Check the diff against each rule of each matched reference that the script does not examine (`scripts/check --rules` lists the rules it examines). The work is complete when the last line of `check` starts with `check: 0 violations, 0 pending decisions`, and each other rule is met or the reply names the rule and why it does not apply.
 
 ## Route table
 
