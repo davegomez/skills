@@ -1,6 +1,6 @@
 # Compare both trees with this copy of the checker. Never execute the base branch's scripts.
-prepare_pr() {
-  ref=$(git rev-parse --verify --end-of-options "$1^{commit}") || die 'check: invalid PR base'
+prepare_baseline() {
+  ref=$(git rev-parse --verify --end-of-options "$1^{commit}") || die 'check: invalid baseline ref'
   base=$(git merge-base HEAD "$ref") || die 'check: no merge base. Fetch the base history.'
   prefix=$(git rev-parse --show-prefix) || die 'check: not a git project'
   root=$(git rev-parse --show-toplevel) || die 'check: not a git project'
@@ -26,7 +26,7 @@ prepare_pr() {
 }
 
 # Only match unchanged lines. A replacement with the same rule and line number is new.
-compare_pr() {
+compare_baseline() {
   : >"$tmp/new"
   last=
   sort -u "$out" >"$tmp/current"

@@ -101,7 +101,7 @@ tab=$(printf '\t')
 
 gate=default
 case ${1:-} in
-  --since) [ $# -ge 2 ] || die 'check: --since requires a base ref'; gate=pr; base_ref=$2; shift 2 ;;
+  --since) [ $# -ge 2 ] || die 'check: --since requires a base ref'; gate=baseline; base_ref=$2; shift 2 ;;
   --audit) gate=audit; shift ;;
   -h | --help) usage; exit 0 ;;
   --rules)
@@ -146,7 +146,7 @@ else
   mode=project
   project_files >"$tmp/files"
   case $gate in
-    pr) . "$here/lib/pr.sh"; prepare_pr "$base_ref" ;;
+    baseline) . "$here/lib/baseline.sh"; prepare_baseline "$base_ref" ;;
     audit)
       if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         git -c core.quotePath=false ls-files --cached --others --exclude-standard -- . >"$tmp/audit" || exit 2
@@ -509,7 +509,7 @@ if [ -s "$tmp/allow" ]; then
   mv "$tmp/kept" "$out"
 fi
 
-if [ "$gate" = pr ]; then compare_pr; fi
+if [ "$gate" = baseline ]; then compare_baseline; fi
 sort -t: -k1,1 -k2,2n -k3 "$out" | uniq
 cat "$tmp/pending"
 sort -u "$tmp/generated"

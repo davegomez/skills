@@ -46,6 +46,6 @@ Run `tests/run-scaffold-tests.sh` on a Mac with Xcode. It scaffolds a project in
 
 ## Test the decision scripts
 
-Run `sh tests/run-check-tests.sh` for checker regressions, including the PR and audit modes. Pass the path to an installed `scripts/check` to test that copy instead. Run `sh tests/run-decision-tests.sh` for the rule fixtures and decision workflow. Both suites run offline.
+Run `sh tests/run-check-tests.sh` for checker regressions, including Git baseline comparisons and full audits. Pass the path to an installed `scripts/check` to test that copy instead. Run `sh tests/run-decision-tests.sh` for the rule fixtures and decision workflow. Both suites run offline.
 
 Run `tests/calibrate.sh` to call Jev for real. It needs the TypeSafe API key. Run it again when the model behind `jev-latest` changes. It writes the results to `tests/calibration.md`.
