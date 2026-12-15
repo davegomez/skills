@@ -7,6 +7,8 @@ here=$(cd "$(dirname "$0")" && pwd -P)
 usage() {
   cat <<'EOF'
 Usage: check [<project-dir>] [files...]
+       check --since <base-ref> [<project-dir>]
+       check --audit [<project-dir>]
        check --rules
 
 Examines the project (default: the current directory) against the rules of references/.
@@ -15,6 +17,13 @@ to the project directory), the file rules run on those files only.
 
 The check-* decision points of decisions/ run through scripts/decide on the change set:
 the files given, or else the modified, staged, and untracked files of the git work tree.
+
+--since compares with the merge base, including commits and local changes. It reports unchanged
+non-security violations as existing: and checks decisions on changed Swift files. Security and
+privacy findings and pending decisions always block. Fetch the base history before using this mode.
+--audit checks decisions on all project Swift sources, not just changed files. In Git, ignored
+untracked files get local checks only. Jev may run for every relevant source if the profile
+permits it. Neither mode takes file arguments.
 
 A comment line "// ios-architecture: deviation <threshold-id>" in a file suppresses, in that
 file, the rules that lib/deviation-rules.tsv lists for the threshold. Security and privacy
@@ -90,7 +99,10 @@ deviation-unknown-threshold~deviations~A deviation marker names a threshold id t
 DEVIATIONS=$here/lib/deviation-rules.tsv
 tab=$(printf '\t')
 
+gate=default
 case ${1:-} in
+  --since) [ $# -ge 2 ] || die 'check: --since requires a base ref'; gate=pr; base_ref=$2; shift 2 ;;
+  --audit) gate=audit; shift ;;
   -h | --help) usage; exit 0 ;;
   --rules)
     printf '%s\n' "$LINE_RULES" | while IFS='~' read -r id _ ref _ _ msg; do printf '%s (references/%s.md): %s\n' "$id" "$ref" "$msg"; done
@@ -126,13 +138,24 @@ out=$tmp/out
 : >"$tmp/generated"
 
 if [ $# -gt 0 ]; then
+  [ "$gate" = default ] || die 'check: expected only a project directory'
   mode=files
   for f; do rel_path "$f" >>"$tmp/files" || exit 2; done
   cp "$tmp/files" "$tmp/changed"
 else
   mode=project
   project_files >"$tmp/files"
-  change_set >"$tmp/changed"
+  case $gate in
+    pr) . "$here/lib/pr.sh"; prepare_pr "$base_ref" ;;
+    audit)
+      if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        git -c core.quotePath=false ls-files --cached --others --exclude-standard -- . >"$tmp/audit" || exit 2
+        awk 'NR == FNR { files[$0] = 1; next } $0 in files' "$tmp/files" "$tmp/audit" >"$tmp/changed"
+      else
+        cp "$tmp/files" "$tmp/changed"
+      fi ;;
+    default) change_set >"$tmp/changed" ;;
+  esac
 fi
 
 # Only the fixed, data-free UniFFI diagnostic and known handle wrappers are generator concerns.
@@ -486,6 +509,7 @@ if [ -s "$tmp/allow" ]; then
   mv "$tmp/kept" "$out"
 fi
 
+if [ "$gate" = pr ]; then compare_pr; fi
 sort -t: -k1,1 -k2,2n -k3 "$out" | uniq
 cat "$tmp/pending"
 sort -u "$tmp/generated"
