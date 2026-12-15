@@ -137,7 +137,7 @@ run 1 --since HEAD "$app"
 contains 'existing: Text.swift:1: fixed-font-size:'
 contains 'Text.swift:2: fixed-font-size:'
 [ "$before" = "$(git -C "$repo" write-tree)" ]
-printf 'ok: PR comparison, line movement, replacement, invalid base and whole-project audit\n'
+printf 'ok: Git baseline comparison, line movement, replacement, invalid base and whole-project audit\n'
 
 printf 'print("diagnostic")\n' >"$app/Log.swift"
 commit_fixture
