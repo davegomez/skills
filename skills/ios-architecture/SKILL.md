@@ -62,7 +62,7 @@ The scripts are in the `scripts/` folder of this skill's base directory. Run eac
 | --- | --- |
 | A new project, build settings, `.xcconfig` files, signing, a new dependency, linting | [project setup](references/project-setup.md) |
 | A feature, a package, domain or model code, dependency injection, the feature registry | [architecture](references/architecture.md) |
-| SwiftUI or UIKit views, web content, custom drawing, the design system | [UI framework](references/ui-framework.md) |
+| SwiftUI or UIKit views, screen layout, platform UI conventions, flow design, web content, custom drawing, the design system | [UI framework](references/ui-framework.md) |
 | Routes, navigation stacks, deep links, universal links | [navigation](references/navigation.md) |
 | HTTP calls, WebSockets, GraphQL, streams, offline display | [networking](references/networking.md) |
 | Sign-in, tokens, accounts, biometrics | [authentication](references/authentication.md) |
@@ -78,4 +78,3 @@ The scripts are in the `scripts/` folder of this skill's base directory. Run eac
 | Versions, release builds, TestFlight, App Store submission | [release](references/release.md) |
 | An existing app, legacy code, CocoaPods, Swift 5, UIKit screens, a port from another technology | [migration](references/migration.md); run `scripts/migration-sort <project-dir>` first |
 | A change to a default, a choice between patterns or stores | [deviations](references/deviations.md) |
-| Screen layout, platform UI conventions, flow design | the `native-ui-patterns` skill |

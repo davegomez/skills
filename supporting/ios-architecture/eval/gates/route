@@ -18,7 +18,7 @@ ROW = re.compile(r"^references/([\w.-]+)\.md$")
 def route(script: Path, work: Path, files=()) -> dict:
     r = subprocess.run([str(script), str(work), *files], capture_output=True, text=True, timeout=600, env=blocked_env(SCRATCH / "rbin"), cwd=work)
     lines = r.stdout.splitlines()
-    rows = {m.group(1) for ln in lines if (m := ROW.match(ln.strip()))} | ({"native-ui-patterns"} if "skill: native-ui-patterns" in lines else set())
+    rows = {m.group(1) for ln in lines if (m := ROW.match(ln.strip()))}
     return {"exit": r.returncode, "rows": sorted(rows), "pending": [ln for ln in lines if "pending: " in ln], "stderr": r.stderr[-500:]}
 
 

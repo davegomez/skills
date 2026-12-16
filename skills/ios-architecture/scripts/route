@@ -16,16 +16,15 @@ Every Swift file adds testing. Every view adds accessibility. User-facing text a
 For a file that no pattern routes, route calls scripts/decide route <file>.
 
 Output: "# <file>: <rows>" per file, then 1 line per reference file to read, then
-"skill: native-ui-patterns" when that row applies, then 1 line per applied Jev result,
-"decided: <file>: route: jev model <model-id>", then 1 line per pending decision,
-"pending: <file>: route: escalate=...; next: <action>".
+1 line per applied Jev result, "decided: <file>: route: jev model <model-id>",
+then 1 line per pending decision, "pending: <file>: route: escalate=...; next: <action>".
 Exit status: 0 routed, 2 usage error, 3 or 4 a pending decision (see scripts/decide).
 EOF
 }
 
 # Content rules: row~ERE
 CONTENT_RULES='architecture~@Observable|FeatureRegistry|FeatureContext|:[[:space:]]*Feature([^A-Za-z0-9_]|$)|@Environment\(|func reduce\(
-ui-framework~import[[:space:]]+(SwiftUI|UIKit|WebKit|RealityKit|Metal|MetalKit)([^A-Za-z0-9_]|$)|:[[:space:]]*View([^A-Za-z0-9_]|$)|some View|UIViewRepresentable|UIViewControllerRepresentable|UIHostingController|Canvas|TimelineView|WebView|WebPage
+ui-framework~import[[:space:]]+(SwiftUI|UIKit|WebKit|RealityKit|Metal|MetalKit)([^A-Za-z0-9_]|$)|:[[:space:]]*View([^A-Za-z0-9_]|$)|some[[:space:]]+View|UIViewRepresentable|UIViewController|UIHostingController|Canvas|TimelineView|WebView|WebPage
 navigation~NavigationStack|NavigationSplitView|NavigationPath|NavigationLink|navigationDestination|AppRoute|AppRouter|onOpenURL|onContinueUserActivity|CFBundleURLTypes|associated-domains
 networking~URLSession|URLRequest|HTTPClient|Endpoint<|WebSocket|NWPathMonitor|import[[:space:]]+Network([^A-Za-z0-9_]|$)|GraphQL|bytes\(for:
 authentication~import[[:space:]]+(AuthenticationServices|LocalAuthentication)([^A-Za-z0-9_]|$)|AuthClient|ASAuthorization|ASWebAuthenticationSession|LAContext|signIn|signOut|[Rr]efreshToken|accessToken|[Pp]asskey
@@ -33,14 +32,13 @@ persistence~import[[:space:]]+(SwiftData|CoreData|GRDB|SQLiteData|CloudKit)([^A-
 security-privacy~Logger\(|os_log|import[[:space:]]+(os|OSLog|Security|CryptoKit|AppTrackingTransparency|DeviceCheck|FoundationModels)([^A-Za-z0-9_]|$)|SecItem|kSec|privacy:|UIPasteboard|DCAppAttestService|requestAuthorization|SecRandomCopyBytes|onOpenURL|LanguageModelSession|NS[A-Za-z]+UsageDescription|NSAppTransportSecurity
 concurrency~(^|[^A-Za-z0-9_])(async|await|actor|throws|catch)([^A-Za-z0-9_]|$)|Task[[:space:]]*[{(.]|Sendable|@MainActor|@concurrent|:[[:space:]]*Error([^A-Za-z0-9_]|$)|RandomNumberGenerator|\.random\(|UUID\(\)|Date\(\)|Clock|MetricKit|CloudKit
 lifecycle-extensions~scenePhase|BGTaskScheduler|BGAppRefreshTask|BGProcessingTask|UIApplicationDelegate|registerForRemoteNotifications|UNUserNotificationCenter|import[[:space:]]+(WidgetKit|ActivityKit|AppIntents|BackgroundTasks|UserNotifications)([^A-Za-z0-9_]|$)|AppIntent|TimelineProvider|NotificationClient|UIBackgroundModes|NSExtension
-accessibility~:[[:space:]]*View([^A-Za-z0-9_]|$)|some View|UIView([^A-Za-z0-9_]|$)|UIViewController|UIControl|accessibility
+accessibility~:[[:space:]]*View([^A-Za-z0-9_]|$)|some[[:space:]]+View|UIView([^A-Za-z0-9_]|$)|UIViewController|UIControl|accessibility
 localization~(Text|Label|Button|Toggle|TextField|SecureField|Section|Picker|Menu|Link|navigationTitle|alert|confirmationDialog|LocalizedStringResource|String\(localized:)\(?[[:space:]]*"|NSLocalizedString|\.formatted\(|FormatStyle|DateFormatter|NumberFormatter|MeasurementFormatter|Measurement<|\.text[[:space:]]*=[[:space:]]*"|setTitle\("
 performance~OSSignposter|signpost|LazyVStack|LazyHStack|LazyVGrid|LazyHGrid|(^|[^A-Za-z0-9_])List[[:space:]]*[({]|AsyncImage|UIImage\(|NSCache|ImageCache|drawingGroup|XCTMetric
 purchases-seams~import[[:space:]]+StoreKit([^A-Za-z0-9_]|$)|Transaction\.|AppStore\.|SubscriptionStoreView|ProductView|EntitlementService|AnalyticsClient|FeatureFlagProvider|DiagnosticsClient|AppTransaction
 release~CFBundleShortVersionString|CFBundleVersion|MARKETING_VERSION|CURRENT_PROJECT_VERSION|ITSAppUsesNonExemptEncryption
 migration~ObservableObject|@Published|import[[:space:]]+Combine([^A-Za-z0-9_]|$)|DispatchQueue|completionHandler|@objc|UIApplicationMain|UIStoryboard|NavigationView|NSLocalizedString
-deviations~import[[:space:]]+(ComposableArchitecture|RealityKit|Metal|MetalKit|GRDB|SQLiteData|CloudKit)([^A-Za-z0-9_]|$)|Canvas[[:space:]]*\{|NSPersistentCloudKitContainer
-native-ui-patterns~var[[:space:]]+body[[:space:]]*:[[:space:]]*some[[:space:]]+View|UIViewController'
+deviations~import[[:space:]]+(ComposableArchitecture|RealityKit|Metal|MetalKit|GRDB|SQLiteData|CloudKit)([^A-Za-z0-9_]|$)|Canvas[[:space:]]*\{|NSPersistentCloudKitContainer'
 
 case ${1:-} in -h | --help) usage; exit 0 ;; esac
 dir=.
@@ -129,8 +127,7 @@ while IFS= read -r f; do
   printf '%s\n' "$rows" | grep . >>"$tmp/rows"
 done <"$tmp/files"
 
-sort -u "$tmp/rows" | grep -vx native-ui-patterns | sed 's#.*#references/&.md#'
-grep -qx native-ui-patterns "$tmp/rows" && echo 'skill: native-ui-patterns'
+sort -u "$tmp/rows" | sed 's#.*#references/&.md#'
 cat "$tmp/decided" "$tmp/pending"
 grep -qx 4 "$tmp/rc" 2>/dev/null && exit 4
 grep -qx 3 "$tmp/rc" 2>/dev/null && exit 3

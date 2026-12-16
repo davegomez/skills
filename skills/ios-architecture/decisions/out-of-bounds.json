@@ -8,7 +8,7 @@
     "options": {
       "project-setup": "xcconfig|build setting|build configuration|code signing|provisioning profile|swiftlint|swift-format|lint rule|package\\.resolved|new dependency|third-party (package|library|sdk)",
       "architecture": "feature registry|dependency injection|composition root|domain target|feature package|local package",
-      "ui-framework": "swiftui|uikit|design system|custom drawing|web ?view|wkwebview|\\bcanvas\\b",
+      "ui-framework": "swiftui|uikit|screen layout|platform ui convention|\\bflow design|design system|custom drawing|web ?view|wkwebview|\\bcanvas\\b",
       "navigation": "deep link|universal link|navigation ?stack|navigation ?path",
       "networking": "\\bhttps?\\b|rest api|websocket|graphql|urlsession|server-sent",
       "authentication": "sign[- ]?in\\b|\\blog[- ]?in\\b|sign[- ]?out|passkey|oauth|biometric|face id|touch id|account deletion",
@@ -36,7 +36,7 @@
       "criteria": {
         "project-setup": "A new project, build settings, .xcconfig files, signing, a new dependency, or linting.",
         "architecture": "A feature, a package, domain or model code, dependency injection, or the feature registry.",
-        "ui-framework": "SwiftUI or UIKit views, web content, custom drawing, or the design system.",
+        "ui-framework": "SwiftUI or UIKit views, screen layout, platform UI conventions, flow design, web content, custom drawing, or the design system.",
         "navigation": "Routes, navigation stacks, deep links, or universal links.",
         "networking": "HTTP calls, WebSockets, GraphQL, streams, or offline display.",
         "authentication": "Sign-in, tokens, accounts, or biometrics.",
@@ -51,15 +51,14 @@
         "purchases-seams": "Purchases, entitlements, analytics, or feature flags.",
         "release": "Versions, release builds, TestFlight, or App Store submission.",
         "migration": "An existing app, legacy code, CocoaPods, Swift 5, UIKit screens, or a port from another technology.",
-        "deviations": "A change to a default, or a choice between patterns or stores.",
-        "native-ui-patterns": "Screen layout, platform UI conventions, or flow design."
+        "deviations": "A change to a default, or a choice between patterns or stores."
       }
     },
     "row_applies": {
       "type": "noul",
       "instructions": "Does a topic of the iOS architecture guide cover the concern in `concern`?",
       "criteria": {
-        "true": "The concern is about 1 of these topics: project setup, build settings, signing, dependencies, or linting; features, packages, domain code, or dependency injection; SwiftUI or UIKit views, web content, custom drawing, or the design system; navigation, deep links, or universal links; HTTP calls, WebSockets, GraphQL, or offline display; sign-in, tokens, accounts, or biometrics; stored data, schemas, caches, or App Group data; secrets, input across a trust boundary, logs, permissions, personal or regulated data, or AI features; async code, actors, error handling, clocks, sync, or crash reports; scene phases, background tasks, push notifications, extensions, widgets, or App Intents; accessibility; localized text, dates, numbers, currency, or measurements; tests; launch time, scrolling, images, memory, or performance budgets; purchases, entitlements, analytics, or feature flags; versions, TestFlight, or App Store submission; an existing app, legacy code, or a port from another technology; a change to a default pattern or store; screen layout or platform UI conventions.",
+        "true": "The concern is about 1 of these topics: project setup, build settings, signing, dependencies, or linting; features, packages, domain code, or dependency injection; SwiftUI or UIKit views, screen layout, platform UI conventions, flow design, web content, custom drawing, or the design system; navigation, deep links, or universal links; HTTP calls, WebSockets, GraphQL, or offline display; sign-in, tokens, accounts, or biometrics; stored data, schemas, caches, or App Group data; secrets, input across a trust boundary, logs, permissions, personal or regulated data, or AI features; async code, actors, error handling, clocks, sync, or crash reports; scene phases, background tasks, push notifications, extensions, widgets, or App Intents; accessibility; localized text, dates, numbers, currency, or measurements; tests; launch time, scrolling, images, memory, or performance budgets; purchases, entitlements, analytics, or feature flags; versions, TestFlight, or App Store submission; an existing app, legacy code, or a port from another technology; a change to a default pattern or store.",
         "false": "No topic above covers the concern."
       }
     }
@@ -83,8 +82,7 @@
       "purchases-seams": 0.6,
       "release": 0.6,
       "migration": 0.6,
-      "deviations": 0.6,
-      "native-ui-patterns": 0.6
+      "deviations": 0.6
     },
     "row_applies": {
       "yes": 0.7,
@@ -92,7 +90,7 @@
     }
   },
   "actions": {
-    "<row>": "Read references/<row>.md. For native-ui-patterns, load the native-ui-patterns skill.",
+    "<row>": "Read references/<row>.md.",
     "none": "The concern is out of bounds. Research it in primary sources and write a decision record."
   },
   "no_match": "none"

@@ -14,7 +14,7 @@ Use SwiftUI as the default for all new screens. Use other frameworks only where 
 
 **Out of scope:** Cross-platform frameworks and engines are not part of a native architecture. They add a runtime, bypass native accessibility and Dynamic Type, and move platform updates outside your control. Choose them only through a separate product decision.
 
-Follow the Human Interface Guidelines for layout, navigation, controls, and system behaviors.
+Follow Apple’s [Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/) for screen layout and flow design. Use iOS conventions for navigation, controls, and system behaviors.
 
 **Web content**
 

@@ -24,7 +24,7 @@ check-control-accessibility	a11y/tap-labeled.swift	-
 check-control-accessibility	a11y/drag-adjustable.swift	-
 route	route/PriceRules.swift	architecture,concurrency
 route	route/SessionStore.swift	authentication,persistence,security-privacy,concurrency
-route	route/OnboardingView.swift	ui-framework,accessibility,localization,native-ui-patterns
+route	route/OnboardingView.swift	ui-framework,accessibility,localization
 route	route/OrdersWidget.swift	lifecycle-extensions,ui-framework,persistence
 route	route/LegacyCartViewModel.swift	migration,networking,architecture,concurrency
 migration-layer	layer/Money.swift	domain

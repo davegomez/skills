@@ -133,14 +133,22 @@ cp "$work/table.tsv" "$work/skill/scripts/lib/deviation-rules.tsv"
 rows() { printf '%s\n' "$1" | sed -n "s|^# $2: ||p"; }
 out=$("$S/route" "$work/good" "$view" Packages/Features/Checkout/Package.swift App/MyApp/Info.plist App/MyApp/Resources/Localizable.xcstrings Packages/Features/Checkout/Sources/CheckoutDomain/Cart.swift)
 expect "route: exit 0" "$?" 0
-expect "route: view rows" "$(rows "$out" "$view")" "accessibility architecture localization native-ui-patterns navigation performance security-privacy testing ui-framework"
+expect "route: view rows" "$(rows "$out" "$view")" "accessibility architecture localization navigation performance security-privacy testing ui-framework"
 expect "route: manifest rows" "$(rows "$out" Packages/Features/Checkout/Package.swift)" "architecture concurrency project-setup testing"
 expect "route: Info.plist rows" "$(rows "$out" App/MyApp/Info.plist)" "project-setup security-privacy"
 expect "route: string catalog rows" "$(rows "$out" App/MyApp/Resources/Localizable.xcstrings)" "localization"
 expect "route: domain rows" "$(rows "$out" Packages/Features/Checkout/Sources/CheckoutDomain/Cart.swift)" "architecture concurrency testing"
 has "route: prints reference files" "$out" "references/accessibility.md"
-has "route: prints the native-ui-patterns skill" "$out" "skill: native-ui-patterns"
-hasnt "route: no reference file for the skill row" "$out" "references/native-ui-patterns.md"
+has "route: prints the UI framework reference" "$out" "references/ui-framework.md"
+hasnt "route: no external skill" "$out" "skill:"
+hasnt "route: help lists no external skill" "$("$S/route" --help)" "skill:"
+
+for line in 'class Details: UIViewController {}' 'var body: some  View { EmptyView() }'; do
+  printf '%s\n' "$line" >"$work/good/Screen.swift"
+  out=$("$S/route" "$work/good" Screen.swift)
+  expect "route: UI without an import: $line" "$?:$(rows "$out" Screen.swift)" "0:accessibility testing ui-framework"
+done
+rm "$work/good/Screen.swift"
 
 printf 'struct Helper {\n    let x = 1\n}\n' >"$work/good/Helper.swift"
 reset_stub
@@ -195,7 +203,7 @@ planned=Packages/Features/Orders/Sources/OrdersDomain/Order.swift
 reset_stub
 out=$("$S/route" "$work/clean" "$view" "$planned" App/MyApp/MyApp.entitlements)
 expect "route: pre-edit on a clean tree routes existing and planned files" "$?:$(called):$(printf '%s\n' "$out" | grep '^# ' | cut -d: -f1 | paste -sd' ' -)" "0:no:# $view # $planned # App/MyApp/MyApp.entitlements"
-expect "route: an existing file routes by content" "$(rows "$out" "$view")" "accessibility architecture localization native-ui-patterns navigation performance security-privacy testing ui-framework"
+expect "route: an existing file routes by content" "$(rows "$out" "$view")" "accessibility architecture localization navigation performance security-privacy testing ui-framework"
 expect "route: a planned file routes by path" "$(rows "$out" "$planned")" "architecture testing"
 expect "route: a planned file routes by name" "$(rows "$out" App/MyApp/MyApp.entitlements)" "project-setup"
 "$S/route" "$work/clean" ../Outside.swift >/dev/null 2>&1
@@ -486,6 +494,10 @@ expect "decide: the recorded orchestrator answer applies" "$?:$out" "0:layer.swi
 rm "$d/$store"
 
 reset_stub
+for concern in 'Screen layout' 'Platform UI conventions' 'Flow design'; do
+  out=$(cd "$d" && "$S/decide" out-of-bounds "$concern")
+  expect "decide: out-of-bounds routes $concern to UI framework" "$?:$(called):$(printf '%s\n' "$out" | jq -r '.source + " " + .answer')" "0:no:script ui-framework"
+done
 out=$(cd "$d" && "$S/decide" out-of-bounds add a home screen widget for open orders)
 expect "decide: out-of-bounds script pass" "$?:$(called):$(printf '%s\n' "$out" | jq -r '.source + " " + .answer')" "0:no:script lifecycle-extensions"
 out=$(cd "$d" && TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/oob "$S/decide" out-of-bounds Let the user export all of their data as 1 file)

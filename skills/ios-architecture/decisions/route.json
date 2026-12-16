@@ -11,7 +11,7 @@
   "questions": {
     "project-setup": {"type": "noul", "instructions": "Does `file.content` define or change build settings, build configurations, code signing, a third-party package dependency, or lint rules?"},
     "architecture": {"type": "noul", "instructions": "Does `file.content` define or change a feature module, a Swift package, domain types or business rules, dependency injection, or the feature registry?"},
-    "ui-framework": {"type": "noul", "instructions": "Does `file.content` define or change a SwiftUI or UIKit view, web content in the app, custom drawing, or a design system component?"},
+    "ui-framework": {"type": "noul", "instructions": "Does `file.content` define or change a SwiftUI or UIKit view, screen layout, platform UI conventions, user flow design, web content in the app, custom drawing, or a design system component?"},
     "navigation": {"type": "noul", "instructions": "Does `file.content` define or change navigation: routes, a navigation stack, deep links, or universal links?"},
     "networking": {"type": "noul", "instructions": "Does `file.content` send or receive data over the network, for example HTTP calls, WebSockets, GraphQL, or data streams, or show the network or offline state?"},
     "authentication": {"type": "noul", "instructions": "Does `file.content` handle sign-in, sign-out, user accounts, authentication tokens, or biometric unlock?"},
@@ -25,8 +25,7 @@
     "purchases-seams": {"type": "noul", "instructions": "Does `file.content` handle in-app purchases, entitlements, subscriptions, analytics events, or feature flags?"},
     "release": {"type": "noul", "instructions": "Does `file.content` set version numbers, release build settings, TestFlight distribution, or App Store submission data?"},
     "migration": {"type": "noul", "instructions": "Does `file.content` contain legacy code that the target architecture replaces, for example ObservableObject, Combine, completion handlers, Objective-C interop, storyboards, CocoaPods, or code ported from another technology?"},
-    "deviations": {"type": "noul", "instructions": "Does `file.content` use a choice other than the default: a custom renderer, 3D content, The Composable Architecture, a database engine, CloudKit sync, or a purchase server?"},
-    "native-ui-patterns": {"type": "noul", "instructions": "Does `file.content` define a screen layout, a user flow, or the look of platform controls?"}
+    "deviations": {"type": "noul", "instructions": "Does `file.content` use a choice other than the default: a custom renderer, 3D content, The Composable Architecture, a database engine, CloudKit sync, or a purchase server?"}
   },
   "thresholds": {
     "project-setup": {"yes": 0.3, "no": 0.3},
@@ -45,11 +44,10 @@
     "purchases-seams": {"yes": 0.3, "no": 0.3},
     "release": {"yes": 0.3, "no": 0.3},
     "migration": {"yes": 0.3, "no": 0.3},
-    "deviations": {"yes": 0.3, "no": 0.3},
-    "native-ui-patterns": {"yes": 0.3, "no": 0.3}
+    "deviations": {"yes": 0.3, "no": 0.3}
   },
   "actions": {
-    "<row>": "Read references/<row>.md. For native-ui-patterns, load the native-ui-patterns skill.",
+    "<row>": "Read references/<row>.md.",
     "none": "No row applies. Mark the file out of bounds."
   }
 }
