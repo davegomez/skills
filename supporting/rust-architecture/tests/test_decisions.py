@@ -1,4 +1,4 @@
-"""No network or real credentials. Use a disposable independent signing key."""
+"""Offline decision tests. Simulate fallback answers, never start a model."""
 
 import importlib
 import io
@@ -46,7 +46,6 @@ class Decisions(unittest.TestCase):
         self.config.mkdir(parents=True)
         self.spec = semantic.definition()
         self.labels = list(self.spec["questions"])
-        self.clear = dict.fromkeys(self.labels, False)
         self.send = semantic.post
         self.network = self.enterContext(
             patch.object(
@@ -67,35 +66,10 @@ class Decisions(unittest.TestCase):
     def decide(self, **kwargs):
         return semantic.decide(self.root, Path("main.rs"), **kwargs)
 
-    def sign(self, result, answers, trusted=True):
-        key = self.home / ("reviewer" if trusted else "author")
-        if not key.exists():
-            subprocess.run(
-                ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)],
-                check=True,
-            )
-        if trusted:
-            (self.config / "allowed_signers").write_text(
-                "rust-reviewer " + key.with_suffix(".pub").read_text()
-            )
-        path = self.home / "verdict.json"
-        path.write_text(json.dumps({"id": result["id"], "answers": answers}))
-        path.with_suffix(".json.sig").unlink(missing_ok=True)
-        subprocess.run(
-            [
-                "ssh-keygen",
-                "-q",
-                "-Y",
-                "sign",
-                "-f",
-                str(key),
-                "-n",
-                "rust-architecture",
-                str(path),
-            ],
-            check=True,
+    def resolve(self, result, answer, **kwargs):
+        return self.decide(
+            resolve=result["id"], reviewer="fallback", answer=answer, **kwargs
         )
-        return path
 
     def respond(self, **scores):
         os.environ["TYPESAFE_API_KEY"] = "test-only"
@@ -136,43 +110,64 @@ class Decisions(unittest.TestCase):
             self.assertNotIn(text, json.dumps(result))
         self.network.assert_not_called()
 
-    def test_pending_signature_replay_and_stale_evidence(self):
+    def test_pending_fallback_replay_and_stale_evidence(self):
         pending = self.decide()
-        path = self.sign(pending, self.clear)
-        self.assertFalse(self.decide(resolve=path)["pending"])
-        self.assertEqual(self.decide()["source"], "independent")
+        self.assertEqual(pending["escalate"], "fallback")
+        self.assertEqual(pending["fallback_tier"], "medium")
+        request = pending["request"]
+        self.assertEqual(request["questions"], self.spec["questions"])
+        self.assertEqual(request["target"], "main.rs")
+        self.assertNotIn("synthetic marker", json.dumps(request))
+        self.assertNotIn("probabilities", request)
+        self.assertFalse(self.resolve(pending, [])["pending"])
+        self.assertEqual(self.decide()["source"], "fallback")
+        with self.assertRaises(ValueError):
+            self.resolve(pending, ["domain_effect"])
         self.network.assert_not_called()
         old = self.file.read_bytes()
         self.file.write_bytes(old + b"\n")
         self.assertTrue(self.decide()["pending"])
         with self.assertRaises(ValueError):
-            self.decide(resolve=path)
+            self.resolve(pending, [])
         self.file.write_bytes(old)
         with patch.object(
             semantic, "definition", return_value=self.spec | {"revision": 100}
         ):
             self.assertTrue(self.decide()["pending"])
-        trust = self.config / "allowed_signers"
-        original = trust.read_bytes()
-        trust.unlink()
-        self.assertTrue(self.decide()["pending"])
-        trust.write_bytes(original)
-        self.assertEqual(self.decide()["source"], "independent")
+        self.configure(code_may_leave_machine=False)
+        self.assertTrue(self.decide()["request"]["local_only"])
 
-    def test_no_author_clear_or_partial_signed_answer(self):
+    def test_no_author_clear_or_invalid_answer(self):
         pending = self.decide()
-        for ans in [
-            {},
-            self.clear | {"unexpected": True},
-            self.clear | {"sensitive_log": 0},
-        ]:
-            path = self.sign(pending, ans)
+        for ans in [{}, [True], ["unexpected"], ["raw_input", "raw_input"], None]:
             with self.assertRaises(ValueError):
-                self.decide(resolve=path)
-        path = self.sign(pending, self.clear, trusted=False)
+                self.resolve(pending, ans)
         with self.assertRaises(ValueError):
-            self.decide(resolve=path)
+            self.decide(resolve=pending["id"], reviewer="orchestrator", answer=[])
         self.assertTrue(self.decide()["pending"])
+
+    def test_fallback_context_is_bound_to_the_request(self):
+        caller = self.root / "caller.rs"
+        caller.write_text("fn caller() {}")
+        context = [Path("caller.rs")]
+        pending = self.decide(context=context)
+        self.assertEqual(pending["request"]["context"], ["caller.rs"])
+        self.assertNotIn("fn caller", json.dumps(pending))
+        with self.assertRaises(ValueError):
+            self.resolve(pending, [])
+        self.resolve(pending, ["raw_input"], context=context)
+        self.assertEqual(self.decide(context=context)["answer"], ["raw_input"])
+        caller.write_text("fn changed() {}")
+        self.assertTrue(self.decide(context=context)["pending"])
+        self.respond()
+        caller.write_text('let token = "synthetic";')
+        self.assertTrue(self.decide(context=context)["request"]["local_only"])
+        self.network.assert_not_called()
+        caller.unlink()
+        caller.symlink_to(self.file)
+        for bad in ("caller.rs", "../file.rs", "main.rs", "rust-architecture.json"):
+            with self.assertRaises(ValueError):
+                self.decide(context=[Path(bad)])
 
     def test_mixed_answer_preserves_flags_and_accepts_independent_clearance(self):
         self.use_thresholds(dict.fromkeys(self.labels, {"no": 0.05, "yes": 0.9}))
@@ -183,9 +178,10 @@ class Decisions(unittest.TestCase):
         self.assertNotIn("synthetic marker", json.dumps(result))
         self.assertNotIn(str(self.root), str(self.network.call_args))
         with self.assertRaises(ValueError):
-            self.decide(resolve=self.sign(result, self.clear))
-        path = self.sign(result, self.clear | {"domain_effect": True})
-        self.decide(resolve=path)
+            self.resolve(result, [])
+        with self.assertRaises(ValueError):
+            self.resolve(result, ["domain_effect", "raw_input"])
+        self.resolve(result, ["domain_effect"])
         replay = self.decide()
         self.assertEqual(replay["answer"], ["domain_effect"])
         self.assertEqual(replay["pending"], [])
@@ -254,8 +250,8 @@ class Decisions(unittest.TestCase):
             self.assertEqual(result["pending"], [label])
             self.assertEqual(result["answer"], [])
             self.assertEqual(result["reason"], "syntax_review")
-            self.decide(resolve=self.sign(result, self.clear))
-            self.assertEqual(self.decide()["source"], "independent")
+            self.resolve(result, [])
+            self.assertEqual(self.decide()["source"], "fallback")
         for case in ("zoom-range", "deadline-reap", "return-handle", "tracker-drained"):
             self.file.write_text(self.snippet(case))
             self.assertFalse(self.decide()["pending"])
@@ -432,14 +428,27 @@ unwrap_used="deny"
         run(*command, "--jev", code=2)
         run(*check, "--jev", code=2)
         result = json.loads(run(*command, code=3))
-        self.assertIn("pending:", run(*check, code=1))
-        path = self.sign(result, self.clear)
-        run(*command, "--resolve", path, code=0)
-        self.assertIn("independent", run(*check, code=0))
+        output = run(*check, code=1)
+        self.assertIn("pending:", output)
+        self.assertIn("fallback:", output)
+        args = [*command, "--resolve", result["id"], "--answer", "[]"]
+        run(*args, code=2)
+        run(*args, "--source", "orchestrator", code=2)
+        run(*command, "--answer", "[]", code=2)
+        run(*args, "--source", "fallback", code=0)
+        self.assertIn("fallback", run(*check, code=0))
         self.file.write_text("fn main() {}")
         pending = json.loads(run(*command, code=3))
-        path = self.sign(pending, self.clear | {"domain_effect": True})
-        run(*command, "--resolve", path, code=1)
+        run(
+            *command,
+            "--resolve",
+            pending["id"],
+            "--source",
+            "fallback",
+            "--answer",
+            '["domain_effect"]',
+            code=1,
+        )
         self.assertIn("violation: domain_effect", run(*check, code=1))
         (self.root / "rust-toolchain.toml").unlink()
         self.assertIn("violation: toolchain", run(*check, code=1))

@@ -266,7 +266,7 @@ def analyze(root):
     return inspect_workspace(root, data, members, profile)
 
 
-def check(root, scope, base, semantic_file=None):
+def check(root, scope, base, semantic_file=None, context=()):
     findings, notes = analyze(root)
     old = Counter()
     if base:
@@ -288,7 +288,7 @@ def check(root, scope, base, semantic_file=None):
     existing_count = len(findings) - blocked
     pending = []
     if semantic_file:
-        result = decide(root, semantic_file)
+        result = decide(root, semantic_file, context=context)
         print(f"semantic: {semantic_file} {result['source']} id={result['id']}")
         for label, patterns in (result.get("evidence") or {}).items():
             print(f"syntax: {label} {semantic_file}: {', '.join(patterns)}")
@@ -298,12 +298,24 @@ def check(root, scope, base, semantic_file=None):
         pending = result["pending"]
         if pending:
             print(
-                f"pending: {', '.join(pending)} ({result['reason']}). Next: independent signed review via scripts/decide --resolve"
+                f"pending: {', '.join(pending)} ({result['reason']}). Next: fresh {result['fallback_tier']} fallback subagent, then scripts/decide --resolve"
             )
+            print("fallback:", json.dumps(result["request"], sort_keys=True))
     print(
         f"check: {blocked} violations, {existing_count} existing, {len(notes)} review notes, {len(pending)} pending ({scope}, whole workspace)"
     )
     return 1 if blocked or pending else 0
+
+
+def review_context(parser):
+    parser.add_argument(
+        "--context",
+        action="append",
+        type=Path,
+        default=[],
+        metavar="FILE.rs",
+        help="include a caller or test in the fallback review (up to four files)",
+    )
 
 
 def decision_cli():
@@ -314,18 +326,28 @@ def decision_cli():
     )
     parser.add_argument("project", type=Path)
     parser.add_argument("file", type=Path)
+    review_context(parser)
     parser.add_argument(
         "--resolve",
-        metavar="VERDICT.json",
-        type=Path,
-        help="verify an independent signed answer and its adjacent .sig",
+        metavar="ID",
+        help="record the fallback subagent's answer for this pending decision ID without calling Jev",
+    )
+    parser.add_argument("--source", choices=["fallback"], help="who reviewed the file")
+    parser.add_argument(
+        "--answer", metavar="JSON", help="JSON array of flagged labels, [] if clear"
     )
     args = parser.parse_args(sys.argv[2:])
+    options = (args.resolve, args.source, args.answer)
+    if any(v is not None for v in options) and not all(options):
+        parser.error("use --resolve ID, --source fallback and --answer JSON together")
     try:
         result = decide(
             args.project.resolve(strict=True),
             args.file,
             resolve=args.resolve,
+            reviewer=args.source,
+            answer=json.loads(args.answer) if args.answer else None,
+            context=args.context,
         )
     except (
         ValueError,
@@ -364,6 +386,7 @@ def main():
     )
     modes.add_argument("--audit", action="store_true", help="all files, no baseline")
     if command == "check":
+        review_context(parser)
         parser.add_argument(
             "--semantic",
             action="store_true",
@@ -413,7 +436,10 @@ def main():
             not args.semantic or len(args.files) == 1,
             "--semantic requires one explicit Rust file",
         )
-        return check(root, scope, base, args.files[0] if args.semantic else None)
+        require(not args.context or args.semantic, "--context requires --semantic")
+        return check(
+            root, scope, base, args.files[0] if args.semantic else None, args.context
+        )
     except (
         ValueError,
         OSError,
