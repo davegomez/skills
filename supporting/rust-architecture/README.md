@@ -24,7 +24,7 @@ Run `python3 -I supporting/rust-architecture/tests/test_review.py -v`. The fixtu
 
 Run `python3 -I supporting/rust-architecture/tests/test_decisions.py -v` with OpenSSH `ssh-keygen` supporting `-Y sign` and `-Y verify`. It creates temporary keys and mocks the network. Run `python3 -I supporting/rust-architecture/tests/calibrate.py` to validate the [synthetic fixtures](tests/calibration.json) offline. The [runtime protocol](../../skills/rust-architecture/decisions/README.md) describes consent, trust and signed replay.
 
-The pilot uses [System One](https://docs.typesafe.ai/api/system-one) with four independent [Noul questions](https://docs.typesafe.ai/primitives/noul) in one request, following the [verification cookbook](https://docs.typesafe.ai/cookbooks/verify_llm_outputs). No Swift scores or thresholds are reused. No measured Rust thresholds ship by default.
+The pilot uses [System One](https://docs.typesafe.ai/api/system-one) with four independent [Noul questions](https://docs.typesafe.ai/primitives/noul) in one request, following the [verification cookbook](https://docs.typesafe.ai/cookbooks/verify_llm_outputs). No Swift scores or thresholds are reused. Only `sensitive_log` qualified in revision 2. Its thresholds ship in the [Rust decision file](../../skills/rust-architecture/decisions/rust-review.json).
 
 Revision 2 uses the original 50 tuning cases to fit the limits. The 50 previously scored holdout cases now catch regressions. The [40 new validation cases](tests/validation.json) have 8 positives per label and are separate from both. Never fit limits on either evaluation split. Keep paired variants together. After changing questions in response to validation errors, retain those cases for regression and collect fresh validation evidence. The snippets are not complete crates. Cache the [locked parser dependencies](../../skills/rust-architecture/decisions/README.md#syntax-checks) before running offline tests.
 
@@ -32,7 +32,7 @@ A live run costs one request per fixture. Get fresh approval for the count print
 
 Fit each label separately. Exclude syntax-forced deferrals from fitting and automatic counts. The clear limit is half the lowest positive tuning score, capped at 0.05. The flag limit is halfway from the highest negative tuning score to 1, floored at 0.90. These are conservative project rules, not TypeSafe defaults. Scores can overlap in the review interval. Any wrong automatic answer or fewer than three correct automatic answers of either class on any split withholds that label only. Inspect `failures`, `syntax` and `deferred` before accepting any of the surviving `thresholds`. Exit 1 means at least one label failed. Exit 2 means incomplete analysis, not a usable report.
 
-A passing sample does not prove production accuracy. Only the operator installs an approved report as `~/.config/rust-architecture/calibration.json`. Repeat calibration after model or question changes. Previous model scores cannot validate revised questions.
+A passing sample does not prove production accuracy. After reviewing the report, copy its `definition` into `calibrated_definition` and its qualifying `thresholds` into the decision file. Do not commit the full report. No local installation is needed. The fingerprint covers the model, revision and questions, not the thresholds. A mismatch disables automatic judgments. Repeat calibration after model or question changes. Previous model scores cannot validate revised questions.
 
 ## Compare skill versions
 
