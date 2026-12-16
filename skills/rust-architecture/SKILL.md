@@ -59,6 +59,7 @@ If you are the fallback subagent receiving a [review request](decisions/README.m
 
 | The change touches | Read |
 | --- | --- |
+| **Match by behavior regardless of `route` output:** explicit verification request; impact on a proof, its assumptions, modeled behavior, semantics or toolchain; risk of unauthorized access, isolation breach, irreversible data loss or duplication, violated financial invariant, broken `unsafe`/FFI contract or weakened protected checker decision; competing event orders in retries, concurrency or transitions | [formal verification](references/verification/policy.md). Routine changes alone: existing checks, no prover. |
 | A new project or feature, `rust-architecture.json`, the toolchain pin, Cargo config, lints, a dependency, Cargo features, `build.rs`, procedural macros, supply-chain tools | [project setup](references/project-setup.md) |
 | Package or module boundaries, ownership, domain or reducer code, port traits, dependency injection, manifests, feature composition | [architecture](references/architecture.md) |
 | GPUI views or components, a TUI, CLI terminal output | [UI framework](references/ui-framework.md) |

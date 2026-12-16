@@ -66,6 +66,7 @@ The scripts are in the `scripts/` folder of this skill's base directory. Run eac
 
 | The change touches | Read |
 | --- | --- |
+| **Match by behavior regardless of `route` output:** explicit verification request; impact on a proof, its assumptions, modeled behavior, semantics or toolchain; risk of unauthorized access, isolation breach, irreversible data loss or duplication, violated financial invariant, broken `unsafe`/FFI contract or weakened protected checker decision; competing event orders in retries, concurrency or transitions | [formal verification](references/verification/policy.md). Routine changes alone: existing checks, no prover. |
 | A new project, build settings, `.xcconfig` files, signing, a new dependency, linting | [project setup](references/project-setup.md) |
 | A feature, a package, domain or model code, dependency injection, the feature registry | [architecture](references/architecture.md) |
 | SwiftUI or UIKit views, screen layout, platform UI conventions, flow design, web content, custom drawing, the design system | [UI framework](references/ui-framework.md) |
