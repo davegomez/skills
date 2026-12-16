@@ -247,6 +247,17 @@ def checked_labels(values, labels):
     return set(values)
 
 
+class ReviewDisagreement(ValueError):
+    """A blocked decision, not a usage error."""
+
+
+def disagreement_message(identity, flags, pending, disputed):
+    return (
+        f"review disagreement id={identity} flags={sorted(flags)} "
+        f"pending={sorted(pending)} disputed={sorted(disputed)}; report to the human operator"
+    )
+
+
 def save(path, record):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=path.parent) as directory:
@@ -292,18 +303,53 @@ def decide(root, relative, *, resolve=None, reviewer=None, answer=None, context=
     evidence = syntax_evidence(code, store)
     identity = digest([str(file), code, extra, spec, profile, evidence])
     path = store / (identity + ".json")
-    record = load(path) if path.exists() else {}
+    # A dispute outranks every context-specific review of the same target.
+    dispute = store / f"dispute-{digest([str(file), code, spec])}.json"
+    if dispute.exists():
+        record = load(dispute)
+        identity = record.pop("id", None)
+        require(
+            isinstance(identity, str)
+            and re.fullmatch(r"[0-9a-f]{64}", identity)
+            and "disputed" in record,
+            "invalid disagreement record",
+        )
+    else:
+        record = load(path) if path.exists() else {}
     flags = checked_labels(record.get("flags", []), labels)
+    pending = checked_labels(record.get("pending", []), labels)
+    if "disputed" in record:
+        disputed = checked_labels(record["disputed"], labels)
+        require(
+            set(record) == {"flags", "pending", "disputed"}
+            and pending
+            and disputed
+            and not pending.intersection(disputed | flags),
+            "invalid disagreement record",
+        )
+        reason = disagreement_message(identity, flags, pending, disputed)
+        if resolve is not None:
+            raise ReviewDisagreement(reason)
+        return {
+            "id": identity,
+            "source": "disagreement",
+            "evidence": evidence,
+            "answer": sorted(flags),
+            "pending": sorted(pending),
+            "disputed": sorted(disputed),
+            "reason": reason,
+            "escalate": "operator",
+        }
     if resolve is not None:
         require(reviewer == "fallback", "only a fallback subagent can resolve a review")
-        pending = checked_labels(record.get("pending", []), labels)
         require(resolve == identity and pending, "no matching pending review")
         verdict = checked_labels(answer, labels)
-        require(flags <= verdict, "cannot drop an existing flag")
-        require(
-            verdict <= flags | pending,
-            "review conflicts with Jev, escalate to the operator",
-        )
+        disputed = (flags - verdict) | (verdict - flags - pending)
+        if disputed:
+            save(dispute, record | {"id": identity, "disputed": sorted(disputed)})
+            raise ReviewDisagreement(
+                disagreement_message(identity, flags, pending, disputed)
+            )
         record = {
             "id": identity,
             "source": reviewer,

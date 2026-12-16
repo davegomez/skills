@@ -2,8 +2,8 @@
 
 One synthetic target, mocked Jev, no syntax hits. Only sensitive_log has bands;
 the other three questions stay pending. Check 3 representative scores x
-(16 subsets + null) x 2 source claims, then one same-ID retry. The agent,
-not the CLI, verifies reviewer independence and must not reroll disagreements.
+(16 subsets + null) x 2 source claims, then same-ID and changed-context retries.
+The agent verifies reviewer independence; the CLI blocks disagreements.
 """
 
 import importlib
@@ -13,7 +13,6 @@ import os
 import subprocess
 import sys
 import unittest
-import warnings
 from itertools import combinations, product
 from pathlib import Path
 from unittest.mock import patch
@@ -33,7 +32,7 @@ def disposition(log_flag, source, answer):
     if answer is None:
         return "report missing evidence or add context"
     if log_flag is not None and (LOG in answer) != log_flag:
-        return "report disagreement or add context"
+        return "report disagreement"
     return "fix flags" if answer else "clear"
 
 
@@ -105,13 +104,20 @@ class ReviewPolicy(unittest.TestCase):
                 if step in ("clear", "fix flags"):
                     self.assertEqual(code, 0 if step == "clear" else 1, err)
                     self.assert_resolved(state, out, answer)
+                elif step == "report disagreement":
+                    self.assertEqual(code, 2, out + err)
+                    self.assertIn("human operator", err)
+                    self.assertIn(LOG, err)
+                    (dispute,) = state.parent.glob("dispute-*.json")
+                    self.assertEqual(
+                        json.loads(dispute.read_text()),
+                        json.loads(original) | {"id": state.stem, "disputed": [LOG]},
+                    )
+                    dispute.unlink()
                 else:
                     reason = {
                         "request independent fallback": "invalid choice",
                         "report missing evidence or add context": "JSON array",
-                        "report disagreement or add context": "cannot drop"
-                        if log_flag
-                        else "conflicts with Jev",
                     }[step]
                     self.assertEqual(code, 2, out + err)
                     self.assertIn(reason, err)
@@ -119,27 +125,56 @@ class ReviewPolicy(unittest.TestCase):
             state.unlink()
 
     def test_disagreement_then_agreement(self):
-        state = self.pending(0.90, True)
-        original = state.read_bytes()
-        for answer in ([], [LOG]):
-            args = self.resolution(state, "fallback", answer)
+        def run(command, *args, code):
             result = subprocess.run(
-                [decisions.SCRIPTS / "decide", *args],
+                [decisions.SCRIPTS / command, *args],
                 capture_output=True,
                 text=True,
                 env=os.environ | {"TYPESAFE_API_KEY": ""},
             )
-            if answer and result.returncode == 1:
-                self.assert_resolved(state, result.stdout, [LOG])
-                warnings.warn(
-                    "Policy forbids rerolling; decide accepted the same-ID retry with the flag intact",
-                    stacklevel=1,
+            self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+            message = result.stderr if code == 2 else result.stdout
+            self.assertIn("disagreement", message)
+            self.assertIn(state.stem, message)
+            self.assertIn("human operator", message)
+            self.assertIn(LOG, message)
+            self.assertNotIn("--resolve", message)
+            return message
+
+        self.fixture.prepare_workspace()
+        (self.fixture.root / "other.rs").write_text("fn other() {}")
+        context = ["--context", "other.rs"]
+        for score, flagged in [(0.90, True), (0.05, False)]:
+            state = self.pending(score, flagged)
+            with self.subTest(score=score):
+                flags = [LOG] if flagged else []
+                conflict = [] if flagged else [LOG]
+                run("decide", *self.resolution(state, "fallback", conflict), code=2)
+                (dispute,) = state.parent.glob("dispute-*.json")
+                blocked = dispute.read_bytes()
+                retry = self.resolution(state, "fallback", flags)
+                run("decide", *retry, code=2)
+                run("decide", *retry, *context, code=2)
+                result = json.loads(run("decide", *self.target, code=3))
+                self.assertEqual(result["id"], state.stem)
+                self.assertEqual(result["escalate"], "operator")
+                self.assertEqual(result["answer"], flags)
+                self.assertEqual(result["pending"], OTHERS)
+                self.assertEqual(result["disputed"], [LOG])
+                self.assertNotIn("request", result)
+                self.assertNotIn("fallback_tier", result)
+                changed = run("decide", *self.target, *context, code=3)
+                self.assertEqual(json.loads(changed), result)
+                output = run("check", *self.target, "--semantic", code=1)
+                self.assertEqual(
+                    run("check", *self.target, "--semantic", *context, code=1), output
                 )
-            else:
-                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-                if not answer:
-                    self.assertIn("cannot drop", result.stderr)
-                self.assertEqual(state.read_bytes(), original)
+                self.assertEqual(f"violation: {LOG}" in output, flagged)
+                self.assertIn("pending: " + ", ".join(OTHERS), output)
+                self.assertNotIn("fallback:", output)
+                self.assertEqual(dispute.read_bytes(), blocked)
+                dispute.unlink()
+            state.unlink()
 
 
 if __name__ == "__main__":

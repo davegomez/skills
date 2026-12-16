@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from generate import PROFILE, read_profile, require
 from rules import PROTECTED, RULES, inspect_workspace
-from semantic import child_env, decide
+from semantic import ReviewDisagreement, child_env, decide
 
 HINTS = {
     "project-setup": r"cargo\.|\.cargo/|rust-toolchain|rust-architecture\.json|build\.rs|proc_macro|deny\.toml|supply-chain/",
@@ -296,7 +296,9 @@ def check(root, scope, base, semantic_file=None, context=()):
             print(f"violation: {label} {semantic_file}")
             blocked += 1
         pending = result["pending"]
-        if pending:
+        if result.get("escalate") == "operator":
+            print(f"pending: {', '.join(pending)} ({result['reason']})")
+        elif pending:
             print(
                 f"pending: {', '.join(pending)} ({result['reason']}). Next: fresh {result['fallback_tier']} fallback subagent, then scripts/decide --resolve"
             )
@@ -322,7 +324,7 @@ def decision_cli():
     parser = argparse.ArgumentParser(
         prog="decide",
         allow_abbrev=False,
-        description="Review one Rust file. Automatically sends eligible files to Jev for a paid review when the profile permits and TYPESAFE_API_KEY is set. Exit 0 clear, 1 flagged, 2 error, 3 independent review needed.",
+        description="Review one Rust file. Automatically sends eligible files to Jev for a paid review when the profile permits and TYPESAFE_API_KEY is set. Exit 0 clear, 1 flagged, 2 error, 3 pending review.",
     )
     parser.add_argument("project", type=Path)
     parser.add_argument("file", type=Path)
@@ -349,6 +351,8 @@ def decision_cli():
             answer=json.loads(args.answer) if args.answer else None,
             context=args.context,
         )
+    except ReviewDisagreement as error:
+        parser.exit(2, f"decide: {error}\n")
     except (
         ValueError,
         OSError,

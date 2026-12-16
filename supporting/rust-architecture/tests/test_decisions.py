@@ -138,13 +138,17 @@ class Decisions(unittest.TestCase):
         self.assertTrue(self.decide()["request"]["local_only"])
 
     def test_no_author_clear_or_invalid_answer(self):
+        self.respond(sensitive_log=0.99)
         pending = self.decide()
         for ans in [{}, [True], ["unexpected"], ["raw_input", "raw_input"], None]:
             with self.assertRaises(ValueError):
                 self.resolve(pending, ans)
         with self.assertRaises(ValueError):
             self.decide(resolve=pending["id"], reviewer="orchestrator", answer=[])
-        self.assertTrue(self.decide()["pending"])
+        with self.assertRaises(ValueError):
+            self.decide(resolve="wrong", reviewer="fallback", answer=[])
+        self.assertEqual(self.resolve(pending, ["sensitive_log"])["source"], "fallback")
+        self.network.assert_called_once()
 
     def test_fallback_context_is_bound_to_the_request(self):
         caller = self.root / "caller.rs"
@@ -177,14 +181,80 @@ class Decisions(unittest.TestCase):
         self.assertEqual(result["answer"], ["domain_effect"])
         self.assertNotIn("synthetic marker", json.dumps(result))
         self.assertNotIn(str(self.root), str(self.network.call_args))
-        with self.assertRaises(ValueError):
-            self.resolve(result, [])
-        with self.assertRaises(ValueError):
-            self.resolve(result, ["domain_effect", "raw_input"])
         self.resolve(result, ["domain_effect"])
         replay = self.decide()
         self.assertEqual(replay["answer"], ["domain_effect"])
         self.assertEqual(replay["pending"], [])
+        self.network.assert_called_once()
+
+    def test_disagreement_survives_context_profile_and_syntax_changes(self):
+        self.use_thresholds(dict.fromkeys(self.labels, {"no": 0.05, "yes": 0.9}))
+        self.respond(domain_effect=0.99, sensitive_log=0.5)
+        caller = self.root / "caller.rs"
+        caller.write_text("fn caller() {}")
+        context = [Path("caller.rs")]
+        result = self.decide(context=context)
+        with self.assertRaisesRegex(ValueError, "human operator"):
+            self.resolve(result, ["raw_input", "sensitive_log"], context=context)
+        blocked = self.decide(context=context)
+        self.assertEqual(blocked["answer"], ["domain_effect"])
+        self.assertEqual(blocked["pending"], ["sensitive_log"])
+        self.assertEqual(blocked["disputed"], ["domain_effect", "raw_input"])
+        caller.write_text("fn changed() {}")
+        self.assertEqual(self.decide(context=context), blocked)
+        caller.unlink()
+        self.assertEqual(self.decide(), blocked)
+        self.configure(code_may_leave_machine=False)
+        self.assertEqual(self.decide(), blocked)
+        with patch.object(semantic, "syntax_evidence", return_value=None):
+            self.assertEqual(self.decide()["id"], result["id"])
+        self.network.assert_called_once()
+
+        self.configure()
+        with patch.object(
+            semantic, "definition", return_value=self.spec | {"revision": 100}
+        ):
+            self.assertEqual(self.decide()["escalate"], "fallback")
+        self.file.write_text("fn main() {}")
+        fresh = self.decide()
+        self.assertNotEqual(fresh["id"], result["id"])
+        self.assertEqual(fresh["escalate"], "fallback")
+        self.assertEqual(self.network.call_count, 2)
+
+    def test_disagreement_overrides_other_pending_and_accepted_ids(self):
+        self.respond()
+        other = Path("other.rs")
+        (self.root / other).write_text("fn caller() {}")
+        accepted = self.decide(context=[other])
+        self.resolve(accepted, [], context=[other])
+        (self.root / other).write_text("fn changed() {}")
+        pending = self.decide(context=[other])
+        result = self.decide()
+        with self.assertRaisesRegex(ValueError, "no matching pending review"):
+            self.resolve(result, ["sensitive_log"], context=[other])
+        with self.assertRaises(semantic.ReviewDisagreement):
+            self.resolve(result, ["sensitive_log"])
+        with self.assertRaisesRegex(semantic.ReviewDisagreement, result["id"]):
+            self.resolve(pending, [], context=[other])
+        for code in ["fn changed() {}", "fn caller() {}", "fn unrelated() {}"]:
+            (self.root / other).write_text(code)
+            blocked = self.decide(context=[other])
+            self.assertEqual(blocked["id"], result["id"])
+            self.assertEqual(blocked["escalate"], "operator")
+            self.assertEqual(blocked["disputed"], ["sensitive_log"])
+            self.assertNotIn("request", blocked)
+        self.assertEqual(self.network.call_count, 3)
+
+    def test_existing_per_id_disagreement_still_blocks_exact_replay(self):
+        self.respond()
+        pending = self.decide()
+        store = self.home / ".local/state/rust-architecture"
+        state = store / (pending["id"] + ".json")
+        record = json.loads(state.read_text()) | {"disputed": ["sensitive_log"]}
+        state.write_text(json.dumps(record))
+        self.assertEqual(self.decide()["escalate"], "operator")
+        with self.assertRaises(semantic.ReviewDisagreement):
+            self.resolve(pending, [])
         self.network.assert_called_once()
 
     def test_automatic_jev_uses_only_shipped_logging_thresholds(self):
@@ -398,14 +468,7 @@ class Decisions(unittest.TestCase):
         self.assertTrue(result["pending"])
         self.assertNotIn("private", json.dumps(result))
 
-    def test_cli_and_check_do_not_emit_source_or_bypass_structural_checks(self):
-        def run(*args, code):
-            proc = subprocess.run(args, capture_output=True, text=True, cwd=self.root)
-            self.assertNotIn("synthetic marker", proc.stdout + proc.stderr)
-            self.assertNotIn("Traceback", proc.stderr)
-            self.assertEqual(proc.returncode, code, proc.stdout + proc.stderr)
-            return proc.stdout
-
+    def prepare_workspace(self):
         (self.root / "Cargo.toml").write_text("""[package]
 name="test"
 version="0.1.0"
@@ -422,7 +485,22 @@ unwrap_used="deny"
         (self.root / "rust-toolchain.toml").write_text(
             '[toolchain]\nchannel="1.85.0"\n'
         )
-        run("cargo", "+stable", "generate-lockfile", "--offline", code=0)
+        subprocess.run(
+            ["cargo", "+stable", "generate-lockfile", "--offline"],
+            cwd=self.root,
+            check=True,
+            capture_output=True,
+        )
+
+    def test_cli_and_check_do_not_emit_source_or_bypass_structural_checks(self):
+        def run(*args, code):
+            proc = subprocess.run(args, capture_output=True, text=True, cwd=self.root)
+            self.assertNotIn("synthetic marker", proc.stdout + proc.stderr)
+            self.assertNotIn("Traceback", proc.stderr)
+            self.assertEqual(proc.returncode, code, proc.stdout + proc.stderr)
+            return proc.stdout
+
+        self.prepare_workspace()
         command = [SCRIPTS / "decide", self.root, "main.rs"]
         check = [SCRIPTS / "check", self.root, "main.rs", "--semantic"]
         run(*command, "--jev", code=2)
@@ -431,11 +509,12 @@ unwrap_used="deny"
         output = run(*check, code=1)
         self.assertIn("pending:", output)
         self.assertIn("fallback:", output)
-        args = [*command, "--resolve", result["id"], "--answer", "[]"]
-        run(*args, code=2)
-        run(*args, "--source", "orchestrator", code=2)
+        args = [*command, "--resolve", result["id"], "--answer"]
+        run(*args, "[]", code=2)
+        run(*args, "[]", "--source", "orchestrator", code=2)
         run(*command, "--answer", "[]", code=2)
-        run(*args, "--source", "fallback", code=0)
+        run(*args, "[", "--source", "fallback", code=2)
+        run(*args, "[]", "--source", "fallback", code=0)
         self.assertIn("fallback", run(*check, code=0))
         self.file.write_text("fn main() {}")
         pending = json.loads(run(*command, code=3))
