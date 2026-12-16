@@ -159,7 +159,8 @@ def blocked_env(scratch_bin: Path) -> dict:
     curl.write_text("#!/bin/sh\necho 'curl: blocked by the eval harness' >&2\nexit 7\n")
     curl.chmod(0o755)
     env = {k: v for k, v in os.environ.items() if not k.startswith("TYPESAFE_")}
-    return env | {"PATH": f"{scratch_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "TYPESAFE_KEYCHAIN_SERVICE": "ios-eval-no-keychain"}
+    return env | {"PATH": f"{scratch_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                  "TYPESAFE_KEYCHAIN_SERVICE": "ios-eval-no-keychain", "XDG_STATE_HOME": str(scratch_bin / "state")}
 
 
 def simctl(*args, check=True) -> str:

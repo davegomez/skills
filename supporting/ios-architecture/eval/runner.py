@@ -224,7 +224,8 @@ def builder_env(arm: str, key: str | None) -> dict:
             "TYPESAFE_KEYCHAIN_SERVICE": "ios-eval-no-keychain",
             "ANTHROPIC_DEFAULT_HAIKU_MODEL": b["fallback_small"], "ANTHROPIC_DEFAULT_SONNET_MODEL": b["fallback_medium"],
             "ANTHROPIC_DEFAULT_OPUS_MODEL": b["model"]}
-    if arm == "new": env["TYPESAFE_API_KEY"] = key
+    if arm == "new":
+        return env | {"TYPESAFE_API_KEY": key, "XDG_STATE_HOME": str(DEV_HOME / "state")}
     return env
 
 

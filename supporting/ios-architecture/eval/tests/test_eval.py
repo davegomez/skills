@@ -478,7 +478,9 @@ class Units(unittest.TestCase):
         self.assertEqual([r["got"] for r in runner.probe_table(probes, calls)], ["denied", "not run"])
 
     def test_sandbox_needs_no_read_carve_out(self):
+        import common
         import runner
+
         for arm in runner.ARMS:
             fs = runner.sandbox_settings(arm)["sandbox"]["filesystem"]
             self.assertNotIn("allowRead", fs)
@@ -489,6 +491,10 @@ class Units(unittest.TestCase):
             self.assertIn(os.path.realpath(runner.user_temp()), fs["allowWrite"])  # xcodebuild and Swift Build ignore TMPDIR
             self.assertEqual(runner.sandbox_settings(arm)["sandbox"]["network"]["allowMachLookup"], ["com.apple.CoreSimulator.*"])
         self.assertEqual(runner.builder_env("old", None)["CFFIXED_USER_HOME"], str(runner.DEV_HOME))  # tool caches stay in the run
+        self.assertNotIn("XDG_STATE_HOME", runner.builder_env("old", None))
+        self.assertTrue(runner.inside(runner.builder_env("new", KEY)["XDG_STATE_HOME"], runner.DEV_HOME))
+        with tempfile.TemporaryDirectory() as d:
+            self.assertTrue(runner.inside(common.blocked_env(Path(d))["XDG_STATE_HOME"], Path(d)))
         self.assertEqual(runner.sandbox_settings("new")["sandbox"]["network"]["allowedDomains"], ["api.typesafe.ai"])
         names = [p["cmd"] for p in runner.live_probes("new")]
         self.assertTrue(any("scripts/decide" in n for n in names) and not any("scripts/" in p["cmd"] for p in runner.live_probes("old")))

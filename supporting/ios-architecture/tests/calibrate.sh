@@ -8,6 +8,9 @@ decide=$here/../../../skills/ios-architecture/scripts/decide
 cal=$here/fixtures/calibration
 tab=$(printf '\t')
 cd "$cal" || exit 2
+XDG_STATE_HOME=$(mktemp -d "${TMPDIR:-/tmp}/ios-calibrate.XXXXXX") || exit 2
+export XDG_STATE_HOME
+trap 'rm -rf "$XDG_STATE_HOME"' EXIT HUP INT TERM
 grep -v '^#' labels.tsv | while IFS=$tab read -r id input expected; do
   [ -n "${ONLY:-}" ] && [ "$id" != "$ONLY" ] && continue
   if [ -f "$input" ]; then out=$("$decide" "$id" "$input"); else out=$("$decide" "$id" $input); fi
