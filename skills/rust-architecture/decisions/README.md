@@ -13,16 +13,16 @@ Use the current host's subagent capability. No reviewer account, external CLI or
 1. Take the JSON after `fallback:` from `check`, or the `request` object from `decide` when `escalate` is `fallback`. Keep the decision ID. Do not call Jev again to get the request.
 2. Check delegation permission and data policy first. When `local_only` is true, use only an authorized on-device reviewer. An agent running in a local terminal with a cloud model is not local. If no permitted reviewer is available, leave the decision pending and report why.
 3. Start a fresh read-only subagent that did not write the code, using the medium tier of your model family. Set its working directory to the project root. Start its prompt with `Invoke the rust-architecture skill before you read or edit code.` Then give it only the request, not the parent conversation, author reasoning or Jev results. The reviewer reads the named files, answers all four questions about the target and returns a JSON array of flagged labels, `[]` for clear or `null` for insufficient evidence. It must not edit files, run project code, delegate or resolve its own review.
-4. Record the exact array with the original target, context and ID. For `null`, missing evidence or disagreement, do not guess, alter the answer or reroll it. Report the blocker or add the missing context and start a new review. Example for a clear answer:
+4. Submit the exact array with the original target, context and ID, even if it conflicts with Jev. For `null`, report the missing evidence or add the missing context and start a new review. Never reroll an answer. Example for a clear answer:
 
    ```sh
    scripts/decide /path/to/project src/lib.rs --context tests/cli.rs \
      --resolve "$id" --source fallback --answer '[]'
    ```
 
-5. Rerun the original check. Expect `fallback` as the semantic result's source. Fix any flagged labels. The command rejects unknown or duplicate labels, stale or already resolved IDs, dropped flags and conflicts with Jev. Recording and replay do not call Jev.
+5. **Disagreement:** Stop and report the original ID, flags, pending and disputed labels to the human operator. The dispute blocks every review of that target path and contents under the same decision definition, even with different context, profile or syntax evidence. If the answer was accepted, rerun the original check and fix any flagged labels. Recording and replay do not call Jev.
 
-Local state under `~/.local/state/rust-architecture/` holds decision IDs, flags and pending labels or fallback answers, not source. An ID covers the target path and contents, selected context paths and contents, decision definition, profile and syntax evidence. A changed input requires a new review. Use one writer at a time.
+Local state under `~/.local/state/rust-architecture/` holds decision IDs, flags, pending and disputed labels or fallback answers, not source. An ID covers the target path and contents, selected context paths and contents, decision definition, profile and syntax evidence. For undisputed reviews, a changed input requires a new review. Use one writer at a time.
 
 ## Syntax checks
 
