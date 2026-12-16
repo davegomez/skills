@@ -266,7 +266,7 @@ def analyze(root):
     return inspect_workspace(root, data, members, profile)
 
 
-def check(root, scope, base, semantic_file=None, jev=False):
+def check(root, scope, base, semantic_file=None):
     findings, notes = analyze(root)
     old = Counter()
     if base:
@@ -288,7 +288,7 @@ def check(root, scope, base, semantic_file=None, jev=False):
     existing_count = len(findings) - blocked
     pending = []
     if semantic_file:
-        result = decide(root, semantic_file, jev=jev)
+        result = decide(root, semantic_file)
         print(f"semantic: {semantic_file} {result['source']} id={result['id']}")
         for label, patterns in (result.get("evidence") or {}).items():
             print(f"syntax: {label} {semantic_file}: {', '.join(patterns)}")
@@ -310,17 +310,11 @@ def decision_cli():
     parser = argparse.ArgumentParser(
         prog="decide",
         allow_abbrev=False,
-        description="Review one Rust file. Exit 0 clear, 1 flagged, 2 error, 3 independent review needed.",
+        description="Review one Rust file. Automatically sends eligible files to Jev for a paid review when the profile permits and TYPESAFE_API_KEY is set. Exit 0 clear, 1 flagged, 2 error, 3 independent review needed.",
     )
     parser.add_argument("project", type=Path)
     parser.add_argument("file", type=Path)
-    options = parser.add_mutually_exclusive_group()
-    options.add_argument(
-        "--jev",
-        action="store_true",
-        help="allow one paid request for this reviewed file if the profile permits",
-    )
-    options.add_argument(
+    parser.add_argument(
         "--resolve",
         metavar="VERDICT.json",
         type=Path,
@@ -331,7 +325,6 @@ def decision_cli():
         result = decide(
             args.project.resolve(strict=True),
             args.file,
-            jev=args.jev,
             resolve=args.resolve,
         )
     except (
@@ -374,12 +367,7 @@ def main():
         parser.add_argument(
             "--semantic",
             action="store_true",
-            help="also review one explicit Rust file, offline unless --jev is set",
-        )
-        parser.add_argument(
-            "--jev",
-            action="store_true",
-            help="allow one paid Jev request with --semantic and profile permission",
+            help="review one Rust file, automatically using paid Jev for eligible inputs when the profile permits and TYPESAFE_API_KEY is set",
         )
         parser.add_argument(
             "--rules",
@@ -421,14 +409,11 @@ def main():
         if command == "route":
             route(root, scope, paths)
             return 0
-        require(not args.jev or args.semantic, "--jev requires --semantic")
         require(
             not args.semantic or len(args.files) == 1,
             "--semantic requires one explicit Rust file",
         )
-        return check(
-            root, scope, base, args.files[0] if args.semantic else None, args.jev
-        )
+        return check(root, scope, base, args.files[0] if args.semantic else None)
     except (
         ValueError,
         OSError,

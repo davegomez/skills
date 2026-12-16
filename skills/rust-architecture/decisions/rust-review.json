@@ -1,6 +1,10 @@
 {
   "model": "jev-1.14.0",
   "revision": 2,
+  "calibrated_definition": "69c5094849f931238621944ddbb8a32417601cd27f0167d8ac3d23c5d46c9505",
+  "thresholds": {
+    "sensitive_log": {"no": 0.05, "yes": 0.90}
+  },
   "questions": {
     "sensitive_log": {
       "type": "noul",

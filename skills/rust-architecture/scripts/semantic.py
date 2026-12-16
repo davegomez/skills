@@ -123,19 +123,17 @@ def score(spec, code, key):
     return scores
 
 
-def thresholds(config, spec):
-    path = config / "calibration.json"
-    if not path.exists():
+def question_spec(spec):
+    # Keep the calibration fingerprint independent of the resulting thresholds.
+    return {key: spec[key] for key in ("model", "revision", "questions")}
+
+
+def thresholds(spec):
+    if spec.get("calibrated_definition") != digest(question_spec(spec)):
         return None
-    report = load(path)
-    if report.get("definition") != digest(spec) or report.get("model") != spec["model"]:
-        return None
-    bands = report.get("thresholds")
+    bands = spec.get("thresholds", {})
     require(
-        isinstance(bands, dict)
-        and bands.keys() <= spec["questions"].keys()
-        and isinstance(report.get("failures", {}), dict)
-        and not set(bands).intersection(report.get("failures", {})),
+        isinstance(bands, dict) and bands.keys() <= spec["questions"].keys(),
         "invalid calibration labels",
     )
     for band in bands.values():
@@ -211,9 +209,7 @@ def syntax_evidence(code, store):
         return None
 
 
-def evaluate(profile, code, spec, bands, jev):
-    if not jev:
-        return {}, "offline"
+def evaluate(profile, code, spec, bands):
     if (
         not profile
         or not profile["code_may_leave_machine"]
@@ -302,7 +298,7 @@ def save(path, record):
         tmp.replace(path)
 
 
-def decide(root, relative, *, jev=False, resolve=None):
+def decide(root, relative, *, resolve=None):
     file = root / relative
     require(
         not relative.is_absolute()
@@ -323,10 +319,10 @@ def decide(root, relative, *, jev=False, resolve=None):
             folder.resolve() == folder and not folder.is_relative_to(root),
             "review configuration and state must be trusted and outside the project",
         )
-    bands = thresholds(config, spec)
+    bands = thresholds(spec)
     code = file.read_bytes().decode("utf-8")
     evidence = syntax_evidence(code, store)
-    identity = digest([str(file), code, spec, profile, bands, evidence])
+    identity = digest([str(file), code, question_spec(spec), profile, bands, evidence])
     path = store / (identity + ".json")
     record = load(path) if path.exists() else {}
     flags = set(record.get("flags", []))
@@ -370,7 +366,7 @@ def decide(root, relative, *, jev=False, resolve=None):
         scores, reason = {}, "syntax_unavailable"
     else:
         # Syntax proves a pattern, not intent. Only a signed review can settle that label.
-        scores, reason = evaluate(profile, code, spec, enabled, jev)
+        scores, reason = evaluate(profile, code, spec, enabled)
     pending = set(labels)
     if scores:
         flagged, pending = classify(scores, enabled)

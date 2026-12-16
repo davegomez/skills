@@ -69,7 +69,7 @@ def fixtures(spec):
 
 def report(spec, cases, scores):
     result = {
-        "definition": semantic.digest(spec),
+        "definition": semantic.digest(semantic.question_spec(spec)),
         "model": spec["model"],
         "fixtures": semantic.digest(cases),
         "scores": scores,

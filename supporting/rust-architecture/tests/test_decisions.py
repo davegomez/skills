@@ -108,26 +108,20 @@ class Decisions(unittest.TestCase):
             },
         }
 
-    def calibrate(self):
-        report = {
-            "definition": semantic.digest(self.spec),
-            "model": self.spec["model"],
-            "thresholds": dict.fromkeys(self.labels, {"no": 0.05, "yes": 0.9}),
-        }
-        (self.config / "calibration.json").write_text(json.dumps(report))
+    def use_thresholds(self, bands):
+        self.spec["thresholds"] = bands
+        self.enterContext(patch.object(semantic, "definition", return_value=self.spec))
 
-    def test_offline_privacy_and_limits(self):
-        self.assertEqual(self.decide()["reason"], "offline")
-        self.assertEqual(self.decide(jev=True)["reason"], "no_api_key")
+    def test_privacy_and_limits(self):
+        self.assertEqual(self.decide()["reason"], "no_api_key")
         os.environ["TYPESAFE_API_KEY"] = "test-only"
         self.configure(code_may_leave_machine=False)
-        self.assertEqual(self.decide(jev=True)["reason"], "local_only")
+        self.assertEqual(self.decide()["reason"], "local_only")
         self.configure(regulated_data=True)
-        self.assertEqual(self.decide(jev=True)["reason"], "local_only")
+        self.assertEqual(self.decide()["reason"], "local_only")
         self.profile.unlink()
-        self.assertEqual(self.decide(jev=True)["reason"], "local_only")
+        self.assertEqual(self.decide()["reason"], "local_only")
         self.configure()
-        self.calibrate()
         for text in [
             'let token = "synthetic";',
             'let api_key = String::from("synthetic");',
@@ -137,7 +131,7 @@ class Decisions(unittest.TestCase):
             "a" * 50000,
         ]:
             self.file.write_text(text)
-            result = self.decide(jev=True)
+            result = self.decide()
             self.assertTrue(result["pending"])
             self.assertNotIn(text, json.dumps(result))
         self.network.assert_not_called()
@@ -146,7 +140,7 @@ class Decisions(unittest.TestCase):
         pending = self.decide()
         path = self.sign(pending, self.clear)
         self.assertFalse(self.decide(resolve=path)["pending"])
-        self.assertEqual(self.decide(jev=True)["source"], "independent")
+        self.assertEqual(self.decide()["source"], "independent")
         self.network.assert_not_called()
         old = self.file.read_bytes()
         self.file.write_bytes(old + b"\n")
@@ -181,9 +175,9 @@ class Decisions(unittest.TestCase):
         self.assertTrue(self.decide()["pending"])
 
     def test_mixed_answer_preserves_flags_and_accepts_independent_clearance(self):
-        self.calibrate()
+        self.use_thresholds(dict.fromkeys(self.labels, {"no": 0.05, "yes": 0.9}))
         self.respond(domain_effect=0.99, sensitive_log=0.5)
-        result = self.decide(jev=True)
+        result = self.decide()
         self.assertEqual(result["pending"], ["sensitive_log"])
         self.assertEqual(result["answer"], ["domain_effect"])
         self.assertNotIn("synthetic marker", json.dumps(result))
@@ -197,58 +191,57 @@ class Decisions(unittest.TestCase):
         self.assertEqual(replay["pending"], [])
         self.network.assert_called_once()
 
-    def test_no_automatic_verdict_until_calibrated(self):
-        self.respond(sensitive_log=0.98)
-        self.assertEqual(self.decide(jev=True)["reason"], "uncalibrated")
-        self.network.assert_not_called()
-        self.calibrate()
-        result = self.decide(jev=True)
-        self.assertEqual(result["answer"], ["sensitive_log"])
-        self.assertEqual(result["pending"], [])
-        self.assertEqual(result["source"], "jev")
+    def test_automatic_jev_uses_only_shipped_logging_thresholds(self):
+        self.assertEqual(
+            self.spec["thresholds"], {"sensitive_log": {"no": 0.05, "yes": 0.9}}
+        )
+        others = ["domain_effect", "raw_input", "unowned_task"]
+        for score in (0.05, 0.051, 0.899, 0.90):
+            self.respond(
+                raw_input=1, domain_effect=0, sensitive_log=score, unowned_task=1
+            )
+            result = self.decide()
+            self.assertEqual(result["source"], "jev")
+            self.assertEqual(
+                result["answer"], ["sensitive_log"] if score >= 0.9 else []
+            )
+            self.assertEqual(
+                result["pending"], sorted(self.labels) if 0.05 < score < 0.9 else others
+            )
+        self.assertEqual(self.network.call_count, 4)
+        self.assertEqual(
+            set(self.network.call_args.args[0]), {"state", "model", "questions"}
+        )
 
-    def test_restricted_inputs_and_stale_calibration(self):
+    def test_stale_or_missing_bands_and_restricted_files_never_upload(self):
         self.respond()
-        self.calibrate()
-        path = self.config / "calibration.json"
-        report = json.loads(path.read_text())
-        report["definition"] = "stale"
-        path.write_text(json.dumps(report))
-        self.assertEqual(self.decide(jev=True)["reason"], "uncalibrated")
-        self.calibrate()
-        report = json.loads(path.read_text())
-        report["thresholds"]["domain_effect"]["yes"] = 0.05
-        path.write_text(json.dumps(report))
-        with self.assertRaises(ValueError):
-            self.decide(jev=True)
+        (self.config / "calibration.json").write_text("not a valid report")
+        for change in ({"revision": 100}, {"thresholds": {}}):
+            with patch.object(semantic, "definition", return_value=self.spec | change):
+                self.assertEqual(self.decide()["reason"], "uncalibrated")
         self.file.unlink()
         self.file.symlink_to(self.profile)
         with self.assertRaises(ValueError):
-            self.decide(jev=True)
+            self.decide()
         self.network.assert_not_called()
 
-    def test_partial_calibration_never_decides_missing_labels(self):
-        self.calibrate()
-        self.respond(raw_input=1, domain_effect=0, sensitive_log=0.9, unowned_task=0.05)
-        path = self.config / "calibration.json"
-        report = json.loads(path.read_text())
-        for key in ("domain_effect", "raw_input"):
-            del report["thresholds"][key]
-        path.write_text(json.dumps(report))
-        result = self.decide(jev=True)
-        self.assertEqual(result["pending"], ["domain_effect", "raw_input"])
-        self.assertEqual(result["answer"], ["sensitive_log"])
-        report["thresholds"]["unowned_task"]["no"] = 0.21
-        path.write_text(json.dumps(report))
-        with self.assertRaises(ValueError):
-            self.decide(jev=True)
-        report["thresholds"] = {}
-        path.write_text(json.dumps(report))
-        self.assertEqual(self.decide(jev=True)["reason"], "uncalibrated")
-        self.network.assert_called_once()
+    def test_invalid_bundled_thresholds_cannot_enable_upload(self):
+        self.respond()
+        for bands in [
+            {"unknown": {"no": 0, "yes": 1}},
+            {"sensitive_log": {"no": 0.21, "yes": 0.9}},
+            {"sensitive_log": {"no": 0.05, "yes": 0.05}},
+        ]:
+            spec = self.spec | {"thresholds": bands}
+            with (
+                patch.object(semantic, "definition", return_value=spec),
+                self.assertRaises(ValueError),
+            ):
+                self.decide()
+        self.network.assert_not_called()
 
     def test_syntax_evidence_cannot_be_cleared_by_a_model(self):
-        self.calibrate()
+        self.use_thresholds(dict.fromkeys(self.labels, {"no": 0.05, "yes": 0.9}))
         self.respond()
         for case, label in [
             ("zoom-nan", "raw_input"),
@@ -256,9 +249,8 @@ class Decisions(unittest.TestCase):
             ("drop-handle", "unowned_task"),
         ]:
             self.file.write_text(self.snippet(case))
-            local = self.decide()
-            self.assertIn(label, local["evidence"])
-            result = self.decide(jev=True)
+            result = self.decide()
+            self.assertIn(label, result["evidence"])
             self.assertEqual(result["pending"], [label])
             self.assertEqual(result["answer"], [])
             self.assertEqual(result["reason"], "syntax_review")
@@ -266,7 +258,7 @@ class Decisions(unittest.TestCase):
             self.assertEqual(self.decide()["source"], "independent")
         for case in ("zoom-range", "deadline-reap", "return-handle", "tracker-drained"):
             self.file.write_text(self.snippet(case))
-            self.assertFalse(self.decide(jev=True)["pending"])
+            self.assertFalse(self.decide()["pending"])
 
     def snippet(self, name):
         cases = json.loads(Path(__file__).with_name("calibration.json").read_text())
@@ -294,10 +286,9 @@ class Decisions(unittest.TestCase):
             )
 
     def test_parser_failure_cannot_clear_or_upload(self):
-        self.calibrate()
         self.respond()
         self.file.write_text("fn broken() { tokio::spawn(")
-        result = self.decide(jev=True)
+        result = self.decide()
         self.assertEqual(result["reason"], "syntax_unavailable")
         self.assertEqual(set(result["pending"]), set(self.labels))
         self.network.assert_not_called()
@@ -336,10 +327,7 @@ class Decisions(unittest.TestCase):
         self.assertEqual(set(result["thresholds"]), set(self.labels))
         self.assertIn("unowned_task", result["deferred"]["deadline-detach"])
         self.assertIn("raw_input", result["deferred"]["zoom-nan"])
-        (self.config / "calibration.json").write_text(json.dumps(result, indent=2))
-        self.assertEqual(
-            semantic.thresholds(self.config, self.spec), result["thresholds"]
-        )
+        self.assertEqual(result["definition"], self.spec["calibrated_definition"])
         # Overlap inside the abstention interval is safe, even at equal scores.
         scores["quote-rule"]["domain_effect"] = 0.87
         scores["trace-length"]["domain_effect"] = 0.87
@@ -365,9 +353,9 @@ class Decisions(unittest.TestCase):
         self.assertEqual(set(result["thresholds"]), {"domain_effect", "raw_input"})
         self.assertEqual(set(result["failures"]), {"sensitive_log", "unowned_task"})
         self.assertIn("sensitive_log", result["deferred"][example["id"]])
-        (self.config / "calibration.json").write_text(json.dumps(result, indent=2))
         self.assertEqual(
-            semantic.thresholds(self.config, self.spec), result["thresholds"]
+            semantic.thresholds(self.spec | {"thresholds": result["thresholds"]}),
+            result["thresholds"],
         )
         self.network.assert_not_called()
 
@@ -402,16 +390,15 @@ class Decisions(unittest.TestCase):
         self.assertFalse((self.config / "calibration.json").exists())
 
     def test_malformed_or_failed_model_stays_pending(self):
-        self.calibrate()
         self.respond()
         for bad in [True, 1.01, -1, None, float("nan")]:
             self.network.return_value["answers"]["domain_effect"]["noul"] = bad
-            self.assertTrue(self.decide(jev=True)["pending"])
+            self.assertEqual(self.decide()["reason"], "jev_unavailable")
         self.respond()
         self.network.return_value["model"] = "unexpected"
-        self.assertTrue(self.decide(jev=True)["pending"])
+        self.assertEqual(self.decide()["reason"], "jev_unavailable")
         self.network.side_effect = TimeoutError("private")
-        result = self.decide(jev=True)
+        result = self.decide()
         self.assertTrue(result["pending"])
         self.assertNotIn("private", json.dumps(result))
 
@@ -442,8 +429,8 @@ unwrap_used="deny"
         run("cargo", "+stable", "generate-lockfile", "--offline", code=0)
         command = [SCRIPTS / "decide", self.root, "main.rs"]
         check = [SCRIPTS / "check", self.root, "main.rs", "--semantic"]
-        run(*command, "--j", code=2)
-        run(*check, "--j", code=2)
+        run(*command, "--jev", code=2)
+        run(*check, "--jev", code=2)
         result = json.loads(run(*command, code=3))
         self.assertIn("pending:", run(*check, code=1))
         path = self.sign(result, self.clear)
