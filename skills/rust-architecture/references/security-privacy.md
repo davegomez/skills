@@ -3,7 +3,7 @@
 Forbid `unsafe` by default, gate every dependency, parse all input into typed values, and keep secrets and PII out of logs.
 
 - **Secrets:** Load them from a secrets manager on servers, and from the OS keychain in CLI and desktop apps. Wrap them in `secrecy::SecretString` and call `expose_secret()` only at the point of use. `secrecy` uses `SecretBox<S>`. Use `zeroize` for key material that you own.
-- **Unsafe:** Set `unsafe_code = "forbid"`. If FFI needs `unsafe`, isolate it in 1 `*-ffi` crate and override the lint there only. Write a `// SAFETY:` comment on every block. Run Miri on that crate. Run `cargo geiger` to report `unsafe` in dependencies.
+- **Unsafe:** Set `unsafe_code = "forbid"`. The only exception is an approved [FFI boundary](ffi.md). Run `cargo geiger` to report `unsafe` in dependencies.
 - **Supply chain:** Run `cargo deny check`, `cargo audit`, and `cargo vet` on every pull request. Build releases with `cargo auditable build` and `--locked`. Attach CycloneDX SBOMs.
 
 **Warning:** Give no secrets to a CI job that runs Miri and writes a cache, because the cache can keep environment variables that Miri stored in `target/`. If such a job had secrets, clear its caches and rotate those secrets.

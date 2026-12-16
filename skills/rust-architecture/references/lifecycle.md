@@ -1,6 +1,6 @@
 # Process lifecycle, background work, and platform integration
 
-Every binary must start cleanly, report health, stop cleanly on a signal, and exit with a meaningful code.
+Every binary must start and stop cleanly and exit with a meaningful code. Servers also report health. Start with the [generated project](project-setup.md) for runnable [server](../template/server/main.rs), [CLI](../template/cli/main.rs) and [desktop](../template/desktop/main.rs) entry points. The snippets below illustrate extensions that need application-specific configuration, adapters, workers and command handlers.
 
 **Server composition root**
 
@@ -18,18 +18,15 @@ async fn main() -> anyhow::Result<()> {
     let cfg = config::Server::load()?; // typed; fails fast
     let pool = sqlx::PgPool::connect(cfg.database_url.expose_secret()).await?;
 
-    let ctx = feature_contract::FeatureContext {
-        clock: Arc::new(core_ports::SystemClock),
-        ids: Arc::new(core_ports::V7Ids),
-    };
-    let registry = feature_contract::FeatureRegistry::default()
-        .register(Box::new(orders_http::OrdersFeature::new(
-            Arc::new(adapter_postgres::PgOrderRepo::new(pool.clone())),
-        )));
+    let orders = orders_http::routes(
+        Arc::new(adapter_postgres::PgOrderRepo::new(pool.clone())),
+        Arc::new(adapter_system::SystemClock),
+        Arc::new(adapter_system::V7Ids),
+    );
 
     let app = Router::new()
         .route("/health/live", get(|| async { "ok" }))
-        .merge(registry.router(&ctx))
+        .merge(orders)
         .layer(tower_http::trace::TraceLayer::new_for_http());
 
     let shutdown = CancellationToken::new();
@@ -89,6 +86,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Manage orders.
+    #[command(subcommand)]
+    Orders(OrdersCmd),
+}
+
+#[derive(Subcommand)]
+enum OrdersCmd {
     /// List orders.
     List,
     /// Submit a draft order.
@@ -101,13 +105,15 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let deps = match cli_deps::Live::from_env() {
         Ok(d) => d,
-        Err(e) => {
+        Err(_) => {
             eprintln!("error: could not load configuration");
-            tracing::debug!(error = ?e, "config load failed");
             return ExitCode::from(78); // EX_CONFIG
         }
     };
-    match commands::run(cli, &deps) {
+    let result = match cli.cmd {
+        Cmd::Orders(command) => commands::orders(command, cli.json, &deps),
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(AppExit::Usage(msg)) => { eprintln!("error: {msg}"); ExitCode::from(2) }
         Err(AppExit::Failure) => ExitCode::FAILURE,
@@ -115,8 +121,8 @@ fn main() -> ExitCode {
 }
 ```
 
-- Use exit code 0 for success, 1 for failure, 2 for usage errors, and 130 after SIGINT.
-- Write data to stdout and diagnostics to stderr.
+- Use exit code 0 for success, 1 for general failure, 2 for usage errors, 78 for invalid configuration and 130 after SIGINT.
+- Write data to stdout and diagnostics to stderr. Use fallible writes and flush buffered output before reporting success. Handle `BrokenPipe` separately from other write failures according to the command's output contract.
 - Find config paths with `etcetera`. Generate completions with `clap_complete` and man pages with `clap_mangen`.
 
 **Desktop composition root and minimal GPUI view**

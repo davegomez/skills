@@ -12,7 +12,7 @@ Every Rust server, CLI, and GPUI desktop app uses 1 architecture: a pure domain 
 ## Invariants
 
 - **Shell:** Each binary crate is the composition root. It builds the object graph, reads config, and starts the runtime. It holds no business rules.
-- **Domain:** Domain crates hold types, rules, and reducers. They do no I/O, read no clock, and use no global state.
+- **Domain:** Domain modules or crates hold types, rules, and reducers. They do no I/O, read no clock, and use no global state.
 - **Presentation and adapters:** HTTP handlers, CLI commands, and GPUI views translate input into domain commands, then render the results.
 - **Services:** Every side effect (database, network, clock, RNG, UUIDs, keychain) sits behind a port trait with a live adapter and a fake adapter.
 - **Concurrency:** The server uses Tokio. The CLI stays synchronous unless it needs many concurrent network calls. The desktop app uses the GPUI executors plus 1 dedicated Tokio runtime.
@@ -34,28 +34,39 @@ Apply this order to every decision. When 2 goals conflict, the higher priority w
 
 Examples: Wait for the dependency cooldown on a 1-day-old release that fixes a bug; for an urgent security fix, use the override in [project setup](references/project-setup.md). Keep safe code when `unsafe` gives a 15% speed-up in a parser. Print 1 status line per state change instead of a spinner that screen readers repeat.
 
+## Review scope
+
+Run `scripts/route` and `scripts/check` from this skill directory with the Cargo workspace root as `<project>`. Both use Python 3.11+ and installed stable Cargo. They run offline by default without compiling project code. Choose the same mode for both:
+
+- `--change` compares the working tree with `HEAD`, including staged and untracked paths. This is the default in Git. A clean checkout has no local changes.
+- `--pr <base>` compares a clean checkout with the merge base. Use this in PR review and CI. Fetch enough history to resolve the base.
+- `--audit` covers the project without a baseline. Use it for new projects, whole-project reviews and outside Git.
+
+`check` always examines the whole workspace. Exit 1 means violations or pending decisions. Exit 2 means incomplete analysis, not a pass. Fix the input or environment and rerun. See [check scope and limits](references/architecture.md#automated-checks) for Cargo cache requirements, baseline behavior and manual review.
+
 ## Process
 
 1. **Gate.** Load this skill in every agent and subagent before it reads or edits Rust code. When you delegate Rust work, make this the first line of the subagent prompt: `Invoke the rust-architecture skill before you read or edit code.` The gate is complete when the skill is loaded in each context that edits code.
-2. **Route.** List every concern the change touches, and match each to a row of the route table. The step is complete when each concern has a row or is marked _out of bounds_.
+2. **Route.** Before editing, run `scripts/route <project> <path>...` with existing and planned project-relative files. For reviews and after editing, run `scripts/route <project> <mode>`. Read any newly matched references. Match `manual:` files and concerns the hints missed to the route table. Inspect `generated:` files and their generators, too. Each concern needs a row or an _out of bounds_ mark.
 3. **Read.** Read each matched reference in full, and only the matched references.
-4. **Apply.** Write or review the change against the rules of each matched reference. Change a default only when a _threshold_ in [deviations](references/deviations.md) applies, and name that threshold in the reply. A default change with no matching threshold is _out of bounds_.
+4. **Apply.** For a new project use `scripts/scaffold`. To add a feature across all generated surfaces use `scripts/new-feature`. Follow [project setup](references/project-setup.md) for both. On an existing project, preserve its layout and edits. Write or review the change against the rules of each matched reference. Change a default only when a _threshold_ in [deviations](references/deviations.md) applies, and name that threshold in the reply. A default change with no matching threshold is _out of bounds_.
 5. **Out of bounds.** For each out-of-bounds concern, read the current documentation of the tool, and make sure the gap is real. Try the tools and patterns of this skill first. If they cannot meet the need, research a solution in primary sources: the tool's own documentation and source, the Cargo Book, the Rust Reference and release notes, and the RustSec advisory database. Put the solution behind a port, so that the domain core does not change. Apply the priority order and the dependency policy in [project setup](references/project-setup.md). Write a short _decision record_ in `docs/adr/`. Record the problem, the solution, the sources, and the priority the solution serves. The step is complete when each out-of-bounds concern has a decision record with sources, named in the reply.
-6. **Check.** Before you report done, check the diff against every rule of each matched reference. The work is complete when each rule is met, or the reply names the rule and why it does not apply.
+6. **Check.** Run `scripts/check <project> <mode>`. Fix each `violation:` and rerun. Account for `existing:` findings and complete each `review:` item. For changes to float input guards, task ownership or timeouts, run `scripts/check <project> <file.rs> --semantic` offline. Follow [semantic review](decisions/README.md) for `syntax:` findings and any remaining doubts about sensitive logs, external input, domain effects or unowned tasks. Resolve every `pending:` item or report it as blocked. Never send code on profile permission alone. Use `scripts/check --rules` to see what was checked. Review the remaining rules in every matched reference and run the applicable [tests](references/testing.md) separately. Report the scope, failures, unverified checks and any rule that does not apply, with the reason.
 
 ## Route table
 
 | The change touches | Read |
 | --- | --- |
-| A new workspace, the toolchain pin, Cargo config, lints, a new dependency, supply-chain tools | [project setup](references/project-setup.md) |
-| A crate, domain or reducer code, port traits, dependency injection, the workspace manifest, the feature registry | [architecture](references/architecture.md) |
+| A new project or feature, `rust-architecture.json`, the toolchain pin, Cargo config, lints, a dependency, Cargo features, `build.rs`, procedural macros, supply-chain tools | [project setup](references/project-setup.md) |
+| Package or module boundaries, ownership, domain or reducer code, port traits, dependency injection, manifests, feature composition | [architecture](references/architecture.md) |
 | GPUI views or components, a TUI, CLI terminal output | [UI framework](references/ui-framework.md) |
 | HTTP routes, CLI arguments and subcommands, GPUI navigation, dropped or opened files | [routing and input](references/routing-input.md) |
 | HTTP servers or clients, middleware, TLS, gRPC, timeouts, retries | [networking](references/networking.md) |
 | Sign-in, sessions, JWTs, passwords, stored credentials | [authentication](references/authentication.md) |
 | Stored data, the selection of a store or a database host, SQL, schemas, migrations, pools, config files | [persistence](references/persistence.md) |
 | Secrets, `unsafe`, FFI, input across a trust boundary, error messages, logs, randomness, regulated data | [security and privacy](references/security-privacy.md) |
-| Async code, Tokio, locks, blocking work, task groups, GPUI with Tokio, error types | [concurrency](references/concurrency.md) |
+| FFI, native bindings, `unsafe`, callback lifetimes, foreign resource ownership | [foreign interfaces](references/ffi.md) |
+| Async code, Tokio, locks, blocking work, task groups, cancellation, backpressure, GPUI with Tokio, error types | [concurrency](references/concurrency.md) |
 | A `main` function, startup, health checks, signals, shutdown, exit codes, containers | [lifecycle](references/lifecycle.md) |
 | Any GPUI view, CLI output, or API error response | [accessibility](references/accessibility.md) |
 | Any text the user sees, numbers, dates, plural rules | [localization](references/localization.md) |
@@ -63,5 +74,5 @@ Examples: Wait for the dependency cooldown on a 1-day-old release that fixes a b
 | Logs, traces, profiling, benchmarks | [observability and performance](references/observability-performance.md) |
 | Authorization, telemetry, feature flags, entitlements, notifications, diagnostics | [seams](references/seams.md) |
 | Versions, release builds, installers, signing, SBOMs, rollouts, rollback | [release](references/release.md) |
-| An existing project in another language, a port to Rust, FFI bridges, data migration | [migration](references/migration.md) |
+| An existing project in another language, a port to Rust, data migration | [migration](references/migration.md) |
 | A change to a default, a choice between patterns or stores | [deviations](references/deviations.md) |

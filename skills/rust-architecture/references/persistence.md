@@ -13,7 +13,7 @@ Write these 6 facts before you select a store or a host. Take each fact from the
 - **Guarantees:** the recovery point, the uptime agreement, the network isolation, and the audit that the project must have.
 - **Budget:** the monthly cost that the project accepts while it has few users.
 
-The profile is complete when each fact has a value and its source. Write the profile and each selection in a decision record.
+In `rust-architecture.json`, `store_profile` is an object with keys `writers`, `disk`, `unit_of_work`, `idle_hours`, `guarantees` and `budget`. Each takes two non-empty strings, for example `"disk": {"value": "ephemeral", "source": "deployment spec, storage section"}`. Omit the object when no storage is needed. The generator checks the shape, not the evidence. Cite the facts and record each selection in a decision record.
 
 ## Select the store
 
@@ -63,6 +63,8 @@ With these rules, a move to a different host is a restore and a change of config
 
 **Warning:** The rusqlite `bundled-sqlcipher` feature builds a different SQLite from the `bundled` feature, and a release that fixes a RustSec advisory for `bundled` can still build an affected SQLCipher. Read the open `libsqlite3-sys` advisories before you ship `bundled-sqlcipher`.
 
+Use a synchronous trait for a synchronous store in a synchronous CLI. The following server port returns a future. Its `save` future may borrow both the repository and the order until it completes.
+
 ```rust
 // crates/core-ports/src/orders.rs
 use std::{future::Future, pin::Pin};
@@ -80,7 +82,7 @@ pub enum RepoError {
 
 pub trait OrderRepo: Send + Sync {
     fn get(&self, id: OrderId) -> BoxFut<'_, Result<Order, RepoError>>;
-    fn save(&self, order: &Order) -> BoxFut<'_, Result<(), RepoError>>;
+    fn save<'a>(&'a self, order: &'a Order) -> BoxFut<'a, Result<(), RepoError>>;
 }
 ```
 
@@ -101,7 +103,7 @@ impl OrderRepo for FakeOrderRepo {
         let found = self.rows.lock().unwrap_or_else(PoisonError::into_inner).get(&id).cloned();
         Box::pin(async move { found.ok_or(RepoError::NotFound) })
     }
-    fn save(&self, order: &Order) -> BoxFut<'_, Result<(), RepoError>> {
+    fn save<'a>(&'a self, order: &'a Order) -> BoxFut<'a, Result<(), RepoError>> {
         self.rows.lock().unwrap_or_else(PoisonError::into_inner).insert(order.id, order.clone());
         Box::pin(async { Ok(()) })
     }

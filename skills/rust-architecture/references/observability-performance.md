@@ -4,7 +4,7 @@ Instrument with `tracing`, export with OpenTelemetry, redact PII at the source, 
 
 - Use `tracing` with `tracing-subscriber`. Use JSON output for servers and human output for CLIs.
 - Export traces with `tracing-opentelemetry` and `opentelemetry`.
-- Mark sensitive fields with `skip`, for example `#[tracing::instrument(skip(password))]`. Never log request bodies by default.
+- `#[instrument]` records arguments by default. At trust boundaries use `#[tracing::instrument(skip_all, fields(request_id = %request_id))]` with a service-generated ID. Review `Debug`, error chains and return fields for private data.
 
 **Warning:** Keep all `opentelemetry*` crates on the same minor version. Upgrade all `opentelemetry*` crates and `tracing-opentelemetry` together in 1 pull request.
 
