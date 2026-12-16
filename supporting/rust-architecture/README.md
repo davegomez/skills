@@ -22,7 +22,7 @@ Run `python3 -I supporting/rust-architecture/tests/test_review.py -v`. The fixtu
 
 ## Test semantic decisions and calibrate Jev
 
-Run `python3 -I supporting/rust-architecture/tests/test_decisions.py -v` with OpenSSH `ssh-keygen` supporting `-Y sign` and `-Y verify`. It creates temporary keys and mocks the network. Run `python3 -I supporting/rust-architecture/tests/calibrate.py` to validate the [synthetic fixtures](tests/calibration.json) offline. The [runtime protocol](../../skills/rust-architecture/decisions/README.md) describes consent, trust and signed replay.
+Run `python3 -IB supporting/rust-architecture/tests/test_decisions.py -v` to check privacy, [fallback requests](../../skills/rust-architecture/decisions/README.md#fallback-review), answer validation and replay. The tests mock Jev and simulate subagent answers without model calls. Run `python3 -I supporting/rust-architecture/tests/calibrate.py` to validate the [synthetic fixtures](tests/calibration.json) offline.
 
 The pilot uses [System One](https://docs.typesafe.ai/api/system-one) with four independent [Noul questions](https://docs.typesafe.ai/primitives/noul) in one request, following the [verification cookbook](https://docs.typesafe.ai/cookbooks/verify_llm_outputs). No Swift scores or thresholds are reused. Only `sensitive_log` qualified in revision 2. Its thresholds ship in the [Rust decision file](../../skills/rust-architecture/decisions/rust-review.json).
 
