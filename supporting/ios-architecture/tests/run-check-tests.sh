@@ -5,6 +5,9 @@ here=$(cd "$(dirname "$0")" && pwd -P)
 check=${1:-$here/../../../skills/ios-architecture/scripts/check}
 work=$(mktemp -d "${TMPDIR:-/tmp}/ios-check.XXXXXX")
 trap 'rm -rf "$work"' EXIT HUP INT TERM
+unset XDG_STATE_HOME
+export HOME=$work/home
+mkdir -p "$HOME"
 p=$work/project
 mkdir -p "$p"
 run() {

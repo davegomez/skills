@@ -33,14 +33,14 @@ A resolution that scripts/decide --resolve recorded counts as the decided answer
 flag is a violation, and a recorded clear passes.
 
 Output: 1 line per violation, "file:line: rule-id: message (references/<file>.md)",
-then 1 line per pending decision, "pending: file: decision-id: escalate=...; next: <action>",
+then 1 line per pending decision, "pending: file: decision-id: <status>; next: <action>",
 then 1 line per generated binding diagnostic, "generated: file:line: rule-id: review guidance",
 then 1 line per suppression, "suppressed: file:line: rule-id: deviation <threshold-id>",
 then 1 line per applied resolution, "resolved: file: decision-id: source <fallback|orchestrator>",
 then 1 line per applied Jev result, "decided: file: decision-id: jev model <model-id>",
 then the summary line, "check: <n> violations, <n> pending decisions[, ...]".
-Exit status: 0 pass, 1 violation, 2 usage error, 3 or 4 a pending decision (see scripts/decide).
-A violation exits 1 also when a decision is pending.
+Exit status: 0 pass, 1 violation, 2 usage or decision error, 3 or 4 a pending decision (see scripts/decide).
+Decision errors take precedence over violations, which take precedence over pending reviews.
 EOF
 }
 
@@ -461,27 +461,31 @@ grep -E '\.swift$' "$tmp/changed" 2>/dev/null | grep -vE '(^|/)Package\.swift$' 
     id=$(basename "$spec" .json)
     res=$("$here/decide" "$id" "$f")
     rc=$?
-    case $rc in 0 | 3 | 4)
-      src=$(printf '%s\n' "$res" | jq -r .source)
-      case $src in fallback | orchestrator) printf 'resolved: %s: %s: source %s\n' "$f" "$id" "$src" >>"$tmp/resolved" ;; esac
-      jev_line "$f" "$res" >>"$tmp/decided"
-      # A flag is a violation, also when another question of the decision stays open.
-      printf '%s\n' "$res" | jq -r '.answer[]?' | while IFS= read -r label; do
-        ref=$(jq -r --arg l "$label" '.reference[$l]' "$spec")
-        msg=$(jq -r --arg l "$label" '.actions[$l]' "$spec")
-        p=$(printf '%s\n' "$res" | jq -r --arg l "$label" '.probabilities[$l] // empty')
-        n=$(grep -nE "$(jq -r '.script.content' "$spec")" "$f" | head -1 | cut -d: -f1)
-        if [ "$src" = jev ]; then note="Jev p=$p."; else note="Recorded $src answer."; fi
-        emit "$f" "${n:-1}" "$id" "$msg $note" "$ref"
-      done ;;
-    esac
     case $rc in
-      0) ;;
-      3 | 4)
-        pending_line "$f" "$res" check >>"$tmp/pending"
-        echo "$rc" >>"$tmp/rc" ;;
-      *) printf 'check: decide failed: %s %s\n' "$id" "$f" >&2; echo 2 >>"$tmp/rc" ;;
+      0 | 3 | 4)
+        src=$(printf '%s\n' "$res" | jq -r .source)
+        case $src in fallback | orchestrator) printf 'resolved: %s: %s: source %s\n' "$f" "$id" "$src" >>"$tmp/resolved" ;; esac
+        jev_line "$f" "$res" >>"$tmp/decided"
+        if [ "$rc" != 0 ]; then
+          pending_line "$f" "$res" check >>"$tmp/pending"
+          echo "$rc" >>"$tmp/rc"
+        fi ;;
+      *)
+        printf 'check: decide failed: %s %s\n' "$id" "$f" >&2
+        printf 'pending: %s: %s: reason=decide_failed; next: fix the reported error and rerun scripts/check\n' "$f" "$id" >>"$tmp/pending"
+        echo 2 >>"$tmp/rc"
+        printf '%s\n' "$res" | jq -e '.reason == "evidence_not_saved" and .source == "jev"' >/dev/null || continue
+        src=jev ;;
     esac
+    # A flag is a violation even when the decision remains open or could not be saved.
+    printf '%s\n' "$res" | jq -r '.answer[]?' | while IFS= read -r label; do
+      ref=$(jq -r --arg l "$label" '.reference[$l]' "$spec")
+      msg=$(jq -r --arg l "$label" '.actions[$l]' "$spec")
+      p=$(printf '%s\n' "$res" | jq -r --arg l "$label" '.probabilities[$l] // empty')
+      n=$(grep -nE "$(jq -r '.script.content' "$spec")" "$f" | head -1 | cut -d: -f1)
+      if [ "$src" = jev ]; then note="Jev p=$p."; else note="Recorded $src answer."; fi
+      emit "$f" "${n:-1}" "$id" "$msg $note" "$ref"
+    done
   done
 done
 

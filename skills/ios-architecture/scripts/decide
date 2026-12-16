@@ -17,7 +17,7 @@ Usage: decide <decision-id> <file>
 Answers 1 decision point from decisions/<decision-id>.json and prints 1 JSON result:
   {decision, source, answer, probabilities, model?, escalate?, fallback_tier?, reason?, request?}
 
-Order: 1) the script pass in the decision file, 2) a recorded resolution, 3) Jev, 4) escalation.
+Order: 1) the script pass, 2) a recorded resolution or local finding, 3) Jev, 4) escalation.
 A choice decision with "no_match" asks 1 companion Noul in the same request. The answer
 is no_match when the Noul is at or below its "no" threshold. The Choice answer counts only
 when the Noul is at or above its "yes" threshold. "probabilities" holds the Choice options
@@ -31,19 +31,23 @@ or a JSON array of the flagged labels for a noul decision, for example '[]'.
 
 --resolve records the answer of the fallback model (after exit 3) or the orchestrator
 (after exit 4) in .ios-architecture/resolutions.jsonl of the project: the folder of the
-profile, else the git work tree. It runs the decision again first and refuses the answer
-when the decision is not pending, the source does not match the escalation, a label is
-not a label of the decision, or the answer drops a label that Jev flagged.
-A security or privacy decision (the protected rules of lib/common.sh) escalates to the fallback
-model also when Jev answers below a threshold. For such a decision, --source orchestrator
-records only a flag (a non-empty answer); a clear needs --source fallback. A record keys
-to the decision id, the sha256 of the decision file, and the sha256 of the exact input,
-and replaces the record of the same decision and input. A record is stale when a key changes; decide ignores a stale record.
+profile, else the git work tree. It requires a pending decision for the same project,
+decision definition and input. Run decide again to retrieve its request without calling
+Jev. Only a changed definition or input can replace a recorded answer. Run decisions
+and record reviews one at a time per project.
+
+Only an independent fallback reviewer can clear an undecided security or privacy label.
+The orchestrator may flag it. If the reviewer disputes a Jev flag, the finding stays
+blocked: report the disagreement to the human operator. Pending decisions and Jev
+findings stay in $XDG_STATE_HOME/ios-architecture (default ~/.local/state/ios-architecture)
+without the request content.
 
 Exit status:
   0  decided (source "script", "jev", "fallback", or "orchestrator"), or recorded
-  2  usage or validation error
-  3  escalate to a fallback model of tier fallback_tier: ask it the questions in "request"
+  2  usage, validation or storage error. Unsaved Jev flags are diagnostic only
+     (reason "evidence_not_saved"); fix the error and rerun before review.
+  3  reason "disagreement": report to the human operator; otherwise ask the fallback
+     model of tier fallback_tier the questions in "request"
      (reason "below_threshold": Jev answered a security or privacy decision below a threshold)
   4  escalate to the orchestrator: Jev answered below a threshold
 
@@ -168,51 +172,75 @@ valid_answer() {
       end' 2>/dev/null
 }
 
-# Print the result in $tmp/out and exit with status $1, or in resolve mode record the answer.
-finish() {
-  if [ "$mode" = decide ]; then cat "$tmp/out"; exit "$1"; fi
-  case $1 in
-    3) need=fallback ;;
-    4) need=orchestrator ;;
-    *) die "decision $id is not pending: nothing to resolve" ;;
-  esac
+not_pending() { die "decision $id is not pending: nothing to resolve"; }
+
+state_error() { die "cannot save decision evidence for $id; use a writable XDG_STATE_HOME"; }
+
+# Keep only the decision result. Rebuild the request from the matching input when needed.
+save_evidence() {
+  (umask 077 && mkdir -p "$state" && [ ! -d "$evidence" ] &&
+    jq -ce --arg key "$identity" --arg outcome "${1:-}" '
+      .identity = $key
+      | if $outcome == "" then . else del(.escalate, .fallback_tier, .reason) end
+      | if $outcome == "disagreement" then .reason = $outcome else . end' "$tmp/out" >"$evidence.$$" &&
+    mv "$evidence.$$" "$evidence") || {
+      [ ! -f "$evidence.$$" ] || rm -f "$evidence.$$"
+      jq -c 'select(.source == "jev" and (.decision | startswith("check-")) and (.answer | length > 0))
+        | {decision, source, answer, probabilities, reason: "evidence_not_saved"}' "$tmp/out"
+      state_error
+    }
+}
+
+resolve() {
+  need=$(jq -r '.escalate // empty' "$tmp/out")
+  case $need in fallback | orchestrator) ;; *) not_pending ;; esac
   ans=$(valid_answer "$answer") || die "invalid answer for $id: use the labels of decisions/$id.json"
-  if [ "$src" != "$need" ]; then
-    # A flag is always safe; only a fallback subagent clears a security or privacy decision.
-    if is_protected "$id" && [ "$src" = orchestrator ]; then
-      [ "$ans" != '[]' ] || die "decision $id is a security or privacy decision: the orchestrator can only flag it; a fallback subagent of tier $(jq -r .fallback_tier "$spec") that did not write the code clears it"
-    else
-      die "decision $id escalates to $need: --source $src does not match"
+  if [ "$prot" = true ] && [ "$src" = orchestrator ]; then
+    # Any omitted label must already have a confident no. Offline, all labels are open.
+    jq -e --argjson a "$ans" --slurpfile spec "$spec" '
+      .probabilities as $p | $spec[0].thresholds as $t
+      | all((($t | keys) - $a)[]; $p[.] != null and $p[.] <= $t[.].no)' "$tmp/out" >/dev/null ||
+      die "decision $id is a security or privacy decision: the orchestrator can only flag it; a fallback subagent of tier $(jq -r .fallback_tier "$spec") that did not write the code clears it"
+  elif [ "$src" != "$need" ]; then
+    die "decision $id escalates to $need: --source $src does not match"
+  fi
+  if ! keeps_flags; then
+    if [ "$src" = fallback ]; then
+      save_evidence disagreement
+      die "$disagreement"
     fi
+    die "the answer drops a label that Jev flagged: $(jq -c .answer "$tmp/out")"
   fi
-  if [ "$(jq -r .source "$tmp/out")" = jev ] && [ "$(jq -r .primitive "$spec")" = noul ]; then
-    printf '%s' "$ans" | jq -e --slurpfile o "$tmp/out" '($o[0].answer - .) == []' >/dev/null ||
-      die "the answer drops a label that Jev flagged: $(jq -c .answer "$tmp/out")"
-  fi
-  [ -n "$store" ] || die "no project for the resolution: add ios-architecture.json or a git work tree"
   mkdir -p "$(dirname "$store")" || exit 2
   # 1 record per decision and input path or text: a new answer replaces the old one.
-  : >"$store.$$"
+  next=$(mktemp "$store.XXXXXX") || exit 2
   if [ -f "$store" ]; then
-    jq -c --arg d "$id" --arg in "$input" 'select((.decision == $d and .input == $in) | not)' "$store" >"$store.$$" ||
-      { rm -f "$store.$$"; die "invalid resolution store: $store"; }
+    jq -c --arg d "$id" --arg in "$input" 'select((.decision == $d and .input == $in) | not)' "$store" >"$next" ||
+      { rm -f "$next"; die "invalid resolution store: $store"; }
   fi
-  jq -cn --arg d "$id" --arg ds "$dsha" --arg i "$isha" --arg in "$input" --argjson a "$ans" --arg s "$src" \
-    '{decision: $d, decision_sha256: $ds, input_sha256: $i, input: $in, answer: $a, source: $s}' |
-    tee -a "$store.$$"
-  mv "$store.$$" "$store" || exit 2
+  rec=$(jq -cn --arg d "$id" --arg ds "$dsha" --arg i "$isha" --arg in "$input" --argjson a "$ans" --arg s "$src" \
+    '{decision: $d, decision_sha256: $ds, input_sha256: $i, input: $in, answer: $a, source: $s}') || exit 2
+  printf '%s\n' "$rec" >>"$next" && mv "$next" "$store" || { rm -f "$next"; exit 2; }
+  # Consume the review, but retain Jev findings even if the project record later changes.
+  if jq -e '(.decision | startswith("check-")) and (.answer | length > 0)' "$tmp/out" >/dev/null; then
+    save_evidence resolved
+  else
+    rm -f "$evidence" || exit 2
+  fi
+  printf '%s\n' "$rec"
   exit 0
 }
 
 # 1) Script pass.
 if [ "$kind" = file ]; then
-  if [ -n "$root" ]; then rel=${file#"$root"/}; else rel=$(basename "$file"); fi
+  if [ -n "$store_dir" ]; then rel=${file#"$store_dir"/}; else rel=$(basename "$file"); fi
   spath=$(jq -r '.script.path // empty' "$spec")
   scontent=$(jq -r '.script.content // empty' "$spec")
   if { [ -n "$spath" ] && ! printf '%s\n' "$rel" | grep -qE "$spath"; } ||
     { [ -n "$scontent" ] && ! grep -qE "$scontent" "$file"; }; then
-    result script "$(jq -c '.script.answer' "$spec")" null >"$tmp/out"
-    finish 0
+    [ "$mode" = decide ] || not_pending
+    result script "$(jq -c '.script.answer' "$spec")" null
+    exit 0
   fi
   if [ -n "$scontent" ] && [ "$(jq -r '.script.extract // false' "$spec")" = true ]; then
     grep -nE "$scontent" "$file" >"$tmp/content"
@@ -228,34 +256,79 @@ else
       printf '%s\n' "$text" | grep -qiE "$re" && printf '%s\n' "$key"
     done)
   if [ -n "$matches" ] && [ "$(printf '%s\n' "$matches" | wc -l | tr -d ' ')" = 1 ]; then
-    result script "$(jq -cn --arg m "$matches" '$m')" null >"$tmp/out"
-    finish 0
+    [ "$mode" = decide ] || not_pending
+    result script "$(jq -cn --arg m "$matches" '$m')" null
+    exit 0
   fi
   printf '%s' "$text" >"$tmp/content"
   jq --rawfile content "$tmp/content" '{state: {concern: $content}, questions}' "$spec" >"$tmp/req"
 fi
 
-escalate() { # fallback reason
-  jq -c --arg d "$id" --arg r "$1" --slurpfile req "$tmp/req" '{
-    decision: $d, source: "script", answer: null, probabilities: null,
-    escalate: "fallback", fallback_tier, reason: $r,
-    request: ($req[0] + {purpose, thresholds, actions})}' "$spec" >"$tmp/out"
-  finish 3
-}
-
-# 2) A recorded resolution of this decision file and this exact input.
+# 2) Match the original assessment to the project, definition and exact request.
 dsha=$(sha256 "$spec")
 isha=$(sha256 "$tmp/req")
 if [ "$kind" = file ]; then input=$rel; else input=$text; fi
-if [ "$mode" = decide ] && [ -n "$store" ] && [ -f "$store" ]; then
-  rec=$(jq -c --arg d "$id" --arg ds "$dsha" --arg i "$isha" \
-    'select(.decision == $d and .decision_sha256 == $ds and .input_sha256 == $i
-      and (.source == "fallback" or .source == "orchestrator"))' "$store" 2>/dev/null | tail -1)
-  if [ -n "$rec" ] && ans=$(valid_answer "$(printf '%s\n' "$rec" | jq -c .answer)"); then
-    result "$(printf '%s\n' "$rec" | jq -r .source)" "$ans" null
-    exit 0
+prot=false
+is_protected "$id" && prot=true
+state=${XDG_STATE_HOME:-$HOME/.local/state}/ios-architecture
+identity=$(printf '%s\0' "$store_dir" "$id" "$dsha" "$isha" | sha256 -)
+[ "${#dsha}:${#isha}:${#identity}" = 64:64:64 ] || die "cannot hash the decision and input"
+evidence=$state/$identity.json
+disagreement="decision $id: fallback disputes a Jev flag; report the disagreement to the human operator"
+
+keeps_flags() {
+  jq -e --argjson a "$ans" '(.answer | type) != "array" or (.answer - $a) == []' "$tmp/out" >/dev/null
+}
+
+show() {
+  case $(jq -r '.escalate // empty' "$tmp/out") in
+    fallback) rc=3 ;;
+    orchestrator) rc=4 ;;
+    *) cat "$tmp/out"; exit 0 ;;
+  esac
+  jq -c --slurpfile req "$tmp/req" --slurpfile spec "$spec" '
+    .request = ($req[0] + ($spec[0] | {purpose, thresholds, actions}))' "$tmp/out" || exit 2
+  exit "$rc"
+}
+
+if [ -f "$evidence" ]; then
+  jq -ces --arg key "$identity" --arg id "$id" '
+    select(length == 1) | .[0] | select(.identity == $key and .decision == $id)
+    | select((.source == "script" and .escalate == "fallback" and .answer == null)
+        or (.source == "jev" and .answer != null and (.probabilities | type) == "object"))
+    | del(.identity)' "$evidence" >"$tmp/out" || die "invalid decision evidence for $id"
+  if [ "$(jq -r .reason "$tmp/out")" = disagreement ]; then
+    [ "$mode" = decide ] || die "$disagreement"
+    cat "$tmp/out"
+    exit 3
   fi
 fi
+if [ -f "$store" ]; then
+  rec=$(jq -c --arg d "$id" --arg ds "$dsha" --arg i "$isha" --argjson prot "$prot" \
+    'select(.decision == $d and .decision_sha256 == $ds and .input_sha256 == $i
+      and (.source == "fallback" or (.source == "orchestrator" and ($prot == false or .answer != []))))' "$store" 2>/dev/null | tail -1)
+  if [ -n "$rec" ] && ans=$(valid_answer "$(printf '%s\n' "$rec" | jq -c .answer)"); then
+    [ "$mode" = decide ] || not_pending
+    if [ ! -f "$tmp/out" ] || keeps_flags; then
+      result "$(printf '%s\n' "$rec" | jq -r .source)" "$ans" null
+      exit 0
+    fi
+  fi
+fi
+if [ "$mode" = resolve ]; then
+  [ -n "$store" ] || die "no project for the resolution: add ios-architecture.json or a git work tree"
+  [ -f "$tmp/out" ] || not_pending
+  resolve
+fi
+[ ! -f "$tmp/out" ] || show
+
+escalate() { # fallback reason
+  jq -c --arg d "$id" --arg r "$1" '{
+    decision: $d, source: "script", answer: null, probabilities: null,
+    escalate: "fallback", fallback_tier, reason: $r}' "$spec" >"$tmp/out" || exit 2
+  [ -z "$store" ] || save_evidence
+  show
+}
 
 # 3) Jev, only when the profile allows it and the input is safe to send.
 leave=false
@@ -273,6 +346,8 @@ case $key in
   *[!A-Za-z0-9._~+/=-]*) escalate invalid_api_key ;;
 esac
 
+# Avoid paying for a finding we already know we cannot retain.
+(umask 077 && mkdir -p "$state" && [ -w "$state" ] && [ -x "$state" ] && [ ! -d "$evidence" ]) || state_error
 jq --arg m "$MODEL" '{model: $m, state, questions}' "$tmp/req" >"$tmp/body"
 # The key goes to curl on stdin (--config -), never in argv, a file, or the output.
 code=$(printf 'header = "Authorization: Bearer %s"\n' "$key" |
@@ -283,9 +358,7 @@ key=
 [ "$code" = 200 ] || escalate "http_$code"
 
 # 4) Thresholds. A malformed answer counts as Jev unavailable.
-prot=false
-is_protected "$id" && prot=true
-jq -c --arg d "$id" --argjson prot "$prot" --slurpfile spec "$spec" --slurpfile req "$tmp/req" '
+jq -c --arg d "$id" --argjson prot "$prot" --slurpfile spec "$spec" '
   $spec[0] as $s | .answers as $a | ($s.questions | keys) as $qs
   | if all($qs[]; $a[.].type == $s.questions[.].type) | not then error("answer types") else . end
   | (if $s.primitive == "noul" then
@@ -314,10 +387,8 @@ jq -c --arg d "$id" --argjson prot "$prot" --slurpfile spec "$spec" --slurpfile 
         # The author of the code is often the orchestrator, so a security or privacy decision goes to a fallback subagent.
         (if $prot then {escalate: "fallback", fallback_tier: $s.fallback_tier, reason: "below_threshold"}
          else {escalate: "orchestrator"} end)
-        + {request: ($req[0] + {purpose: $s.purpose, thresholds: $s.thresholds, actions: $s.actions})}
       end)' "$tmp/resp" >"$tmp/out" 2>/dev/null || escalate bad_response
-case $(jq -r '.escalate // empty' "$tmp/out") in
-  fallback) finish 3 ;;
-  orchestrator) finish 4 ;;
-esac
-finish 0
+if jq -e '.escalate or ((.decision | startswith("check-")) and (.answer | length > 0))' "$tmp/out" >/dev/null; then
+  save_evidence
+fi
+show

@@ -57,14 +57,16 @@ change_set() {
 # Print the "pending:" line of escalated decide result $2 for file $1, with its next action; $3 is the calling script.
 pending_line() {
   printf '%s\n' "$2" | jq -r --arg f "$1" --arg s "$3" '
-    "pending: \($f): \(.decision): escalate=\(.escalate)"
+    if .reason == "disagreement" then
+      "pending: \($f): \(.decision): reason=disagreement; next: report the disagreement to the human operator"
+    else "pending: \($f): \(.decision): escalate=\(.escalate)"
     + (if .fallback_tier then " tier=\(.fallback_tier)" else "" end)
     + (if .reason then " reason=\(.reason)" else "" end)
     + "; next: run scripts/decide \(.decision) \($f), "
     + (if .escalate == "fallback" then "give only its request object to a subagent of tier \(.fallback_tier)"
        else "decide its request object in the orchestrator" end)
     + ", record that answer with scripts/decide --resolve \(.decision) \($f) --answer <json> --source \(.escalate)"
-    + ", then run scripts/\($s) again"'
+    + ", then run scripts/\($s) again" end'
 }
 
 # Print the "decided:" line of decide result $2 for file $1 when Jev gave the result.

@@ -10,6 +10,9 @@ fail=0
 
 work=$(mktemp -d) || exit 2
 trap 'rm -rf "$work"' EXIT HUP INT TERM
+unset XDG_STATE_HOME
+export HOME=$work/home
+mkdir -p "$HOME"
 
 ok() { pass=$((pass + 1)); }
 bad() { fail=$((fail + 1)); printf 'FAIL: %s\n' "$1"; }
@@ -96,6 +99,43 @@ has "check: a security decision below a threshold names a fallback subagent and 
 has "check: a decided line names the Jev model" "$out" "decided: $view: check-business-rules-in-view: jev model jev-1.14.0"
 has "check: a pending Jev result whose flag applies names the Jev model" "$out" "decided: $view: check-personal-data-in-log: jev model jev-1.14.0"
 expect "check: the decided lines come before the summary" "$(printf '%s\n' "$out" | tail -3 | cut -d: -f1 | paste -sd' ' -)" "decided decided check"
+
+reset_stub
+out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/check" "$work/goodjev" "$view")
+expect "check: repeat keeps both decided and pending violations without a call" "$?:$(called):$(printf '%s\n' "$out" | tail -1)" "1:no:check: 2 violations, 1 pending decisions"
+
+# A failed assessment is open work, not a review that can be resolved.
+mkdir "$work/unsaved"
+profile "$work/unsaved" false
+printf 'let logger = Logger()\nlogger.info("age")\n' >"$work/unsaved/log.swift"
+out=$(XDG_STATE_HOME=/dev/null "$S/check" "$work/unsaved" log.swift 2>&1)
+expect "check: unwritable state blocks an offline decision" "$?:$(printf '%s\n' "$out" | tail -1)" "2:check: 0 violations, 1 pending decisions"
+has "check: state error names the remedy" "$out" 'writable XDG_STATE_HOME'
+has "check: failed decision has a next step" "$out" 'pending: log.swift: check-personal-data-in-log: reason=decide_failed; next: fix the reported error and rerun scripts/check'
+hasnt "check: no resolution for unsaved evidence" "$out" '--resolve'
+profile "$work/unsaved" true
+reset_stub
+out=$(XDG_STATE_HOME=/dev/null TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/check" "$work/unsaved" log.swift 2>&1)
+expect "check: obviously unwritable state prevents a paid call" "$?:$(called)" 2:no
+
+# Fail the atomic rename after the stub has returned a flag.
+mkdir "$work/fail-save"
+printf '#!/bin/sh\ncase $2 in */ios-architecture/*.json) exit 1 ;; esac\nexec /bin/mv "$@"\n' >"$work/fail-save/mv"
+chmod +x "$work/fail-save/mv"
+reset_stub
+out=$(PATH=$work/fail-save:$PATH TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/check" "$work/unsaved" log.swift 2>&1)
+expect "check: unsaved Jev flag still blocks" "$?:$(called):$(printf '%s\n' "$out" | tail -1)" "2:yes:check: 1 violations, 1 pending decisions"
+has "check: report the unsaved finding" "$out" 'log.swift:1: check-personal-data-in-log: Mark the number privacy: .private, or remove it from the log. Jev p=0.99.'
+for text in 'logger.info' 'test-key-123' '--resolve' 'resolved:' 'decided:'; do
+  hasnt "check: failed save omits $text" "$out" "$text"
+done
+out=$(PATH=$work/fail-save:$PATH TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" check-personal-data-in-log "$work/unsaved/log.swift" 2>/dev/null)
+expect "decide: unsaved flags contain only diagnostic fields" "$?:$(printf '%s' "$out" | jq -c '[keys, .reason, .answer]')" '2:[["answer","decision","probabilities","reason","source"],"evidence_not_saved",["number_sensitive"]]'
+err=$("$S/decide" --resolve check-personal-data-in-log "$work/unsaved/log.swift" --answer '[]' --source fallback 2>&1)
+expect "decide: failed save cannot authorize a resolution" "$?" 2
+out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/check" "$work/unsaved" log.swift)
+expect "check: repaired state permits normal escalation" "$?" 1
+has "check: saved pending evidence permits review" "$out" 'escalate=fallback'
 
 # ---------- deviation markers ----------
 cp -R "$fx/project-deviation" "$work/dev"
@@ -291,17 +331,103 @@ reset_stub
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$mixed "$S/check" "$work/res4" "$view")
 expect "resolve: band then fallback clear then exit 0" "$?:$(called):$(printf '%s\n' "$out" | tail -3 | paste -sd'|' -)" "0:yes:resolved: $view: check-personal-data-in-log: source fallback|decided: $view: check-business-rules-in-view: jev model jev-1.14.0|check: 0 violations, 0 pending decisions, 1 resolved by recorded answers"
 expect "resolve: the rerun asks Jev only the unresolved decision" "$(cat "$STUB_LOG.calls")" business_rule_in_ui
+log=check-personal-data-in-log
 cp "$fx/calibration/log/age-number.swift" "$work/res4/log.swift"
-(cd "$work/res4" && TYPESAFE_API_KEY=test-key-123 STUB_BODY=$mixed "$S/decide" --resolve check-personal-data-in-log log.swift --answer '["number_sensitive"]' --source orchestrator >/dev/null)
+out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$mixed "$S/decide" "$log" "$work/res4/log.swift")
+expect "resolve: log has one undecided label" "$?" 3
+reset_stub
+err=$("$S/decide" --resolve "$log" "$work/res4/log.swift" --answer '["public_value_sensitive"]' --source orchestrator 2>&1)
+expect "resolve: a different flag cannot clear the undecided label" "$?" 2
+"$S/decide" --resolve "$log" "$work/res4/log.swift" --answer '["number_sensitive"]' --source orchestrator >/dev/null
 expect "resolve: an orchestrator flag of a security decision is recorded" "$?:$(jq -r 'select(.input == "log.swift") | .source + " " + (.answer | tostring)' "$work/res4/$store")" '0:orchestrator ["number_sensitive"]'
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$mixed "$S/check" "$work/res4" log.swift)
 expect "resolve: a recorded orchestrator flag is a violation" "$?:$(printf '%s\n' "$out" | grep -c 'check-personal-data-in-log: .*Recorded orchestrator answer')" "1:1"
-err=$(cd "$work/res4" && TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" --resolve check-personal-data-in-log log.swift --answer '[]' --source fallback 2>&1)
-expect "resolve: a fallback answer keeps each Jev flag" "$?:$err" '2:the answer drops a label that Jev flagged: ["number_sensitive"]'
-err=$(cd "$work/res4" && TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/decide" --resolve check-personal-data-in-log log.swift --answer '[]' --source orchestrator 2>&1)
-expect "resolve: a decision that Jev decides is not pending" "$?:$err" "2:decision check-personal-data-in-log is not pending: nothing to resolve"
+err=$(TYPESAFE_API_KEY=test-key-123 STUB_EXIT=1 "$S/decide" --resolve "$log" "$work/res4/log.swift" --answer '[]' --source fallback 2>&1)
+expect "resolve: a recorded answer cannot be replaced" "$?:$(called):$(jq -c 'select(.input == "log.swift") | .answer' "$work/res4/$store")" '2:no:["number_sensitive"]'
+
+# An otherwise identical project and a damaged local record cannot authorize a review.
+mkdir "$work/other"
+profile "$work/other" true
+cp "$work/res4/log.swift" "$work/other/log.swift"
+reset_stub
+out=$(HOME=$work/private TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" "$log" "$work/other/log.swift")
+expect "resolve: original review pending in isolated state" "$?" 3
+cp -R "$work/other" "$work/copy"
+reset_stub
+err=$(HOME=$work/private TYPESAFE_API_KEY=test-key-123 STUB_EXIT=1 "$S/decide" --resolve "$log" "$work/copy/log.swift" --answer '["number_sensitive"]' --source fallback 2>&1)
+expect "resolve: pending review belongs to one project" "$?:$(called)" 2:no
+evidence=$(find "$work/private" -name '*.json' -type f)
+jq 'del(.answer)' "$evidence" >"$work/broken"
+mv "$work/broken" "$evidence"
+err=$(HOME=$work/private TYPESAFE_API_KEY=test-key-123 STUB_EXIT=1 "$S/decide" --resolve "$log" "$work/other/log.swift" --answer '[]' --source fallback 2>&1)
+expect "resolve: incomplete evidence cannot authorize a clear" "$?:$(called):$(lines "$work/other/$store")" 2:no:0
+out=$(HOME=$work/private "$S/check" "$work/other" log.swift 2>/dev/null)
+expect "check: invalid evidence also leaves a decision open" "$?:$(printf '%s\n' "$out" | tail -1)" "2:check: 0 violations, 1 pending decisions"
+hasnt "check: invalid evidence cannot be resolved" "$out" '--resolve'
+
+# Each fallback must see the original pending decision even if Jev would now fail or change its mind.
+for response in network band agree; do
+  project=$work/$response
+  mkdir "$project"
+  profile "$project" true
+  cp "$work/res4/log.swift" "$project/log.swift"
+  original=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" "$log" "$project/log.swift")
+  expect "resolve: Jev flags a label and leaves one open ($response)" "$?:$(printf '%s' "$original" | jq -c .answer)" '3:["number_sensitive"]'
+  reset_stub
+  out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/decide" "$log" "$project/log.swift")
+  expect "resolve: retrieving the request preserves the original result ($response)" "$?:$(called):$out" "3:no:$original"
+  err=$("$S/decide" --resolve "$log" "$project/log.swift" --answer '["number_sensitive"]' --source orchestrator 2>&1)
+  expect "resolve: orchestrator cannot implicitly clear the other label ($response)" "$?" 2
+  if [ "$response" = agree ]; then
+    err=$("$S/decide" --resolve "$log" "$project/log.swift" --answer '["invalid"]' --source fallback 2>&1)
+    expect "resolve: an invalid label is not a disagreement" "$?" 2
+    out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/decide" --resolve "$log" "$project/log.swift" --answer '["number_sensitive"]' --source fallback)
+    expect "resolve: matching fallback can record without reclassification" "$?:$(called):$(lines "$project/$store")" 0:no:1
+    out=$("$S/check" "$project" log.swift)
+    expect "check: recorded agreement still blocks" "$?" 1
+    has "check: retained flag credited to fallback" "$out" 'Recorded fallback answer.'
+    rm "$project/$store"
+    err=$("$S/decide" --resolve "$log" "$project/log.swift" --answer '["number_sensitive"]' --source fallback 2>&1)
+    expect "resolve: the original review has been consumed" "$?" 2
+    out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/check" "$project" log.swift)
+    expect "check: the original flag survives removal of the resolution" "$?:$(called)" 1:no
+    continue
+  fi
+  stub_exit=0
+  [ "$response" = network ] && stub_exit=1
+  err=$(TYPESAFE_API_KEY=test-key-123 STUB_EXIT=$stub_exit STUB_BODY=$fx/responses/band "$S/decide" --resolve "$log" "$project/log.swift" --answer '[]' --source fallback 2>&1)
+  expect "resolve: a fallback cannot drop a flag ($response)" "$?:$(called):$(lines "$project/$store")" 2:no:0
+  has "resolve: disagreement needs a human ($response)" "$err" 'report the disagreement to the human operator'
+  err=$("$S/decide" --resolve "$log" "$project/log.swift" --answer '["number_sensitive"]' --source fallback 2>&1)
+  expect "resolve: retry until agreement is blocked ($response)" "$?:$(lines "$project/$store")" 2:0
+  out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/check" "$project" log.swift)
+  expect "check: disagreement keeps original finding ($response)" "$?:$(called)" 1:no
+  has "check: original Jev probability ($response)" "$out" 'Jev p=0.99.'
+  has "check: disagreement replaces retry directions ($response)" "$out" 'next: report the disagreement to the human operator'
+  hasnt "check: no further reviews ($response)" "$out" '--resolve'
+done
+
+# A different input or decision definition needs a fresh assessment before a review can be recorded.
+project=$work/agree
+cp "$project/log.swift" "$project/different.swift"
+out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" "$log" "$project/different.swift")
+expect "resolve: another file has its own pending review" "$?" 3
+reset_stub
+printf 'logger.info("changed")\n' >>"$project/different.swift"
+err=$(TYPESAFE_API_KEY=test-key-123 STUB_EXIT=1 "$S/decide" --resolve "$log" "$project/different.swift" --answer '[]' --source fallback 2>&1)
+expect "resolve: changed input has no pending review" "$?:$(called)" 2:no
+out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/band "$S/decide" "$log" "$project/different.swift")
+expect "resolve: assess a changed input" "$?:$(called)" 3:yes
+printf '\n' >>"$work/skill/decisions/$log.json"
+reset_stub
+err=$(TYPESAFE_API_KEY=test-key-123 STUB_EXIT=1 "$work/skill/scripts/decide" --resolve "$log" "$project/different.swift" --answer '[]' --source fallback 2>&1)
+expect "resolve: changed decision definition has no pending review" "$?:$(called)" 2:no
+out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$work/skill/scripts/decide" "$log" "$project/different.swift")
+expect "resolve: assess a changed decision definition" "$?:$(called)" 0:yes
 
 # Choice and text decisions; the store falls back to the git work tree; route skips the store.
+out=$(cd "$work/clean" && "$S/decide" out-of-bounds Read NFC tags)
+expect "resolve: Choice needs a fallback" "$?" 3
 out=$(cd "$work/clean" && "$S/decide" --resolve out-of-bounds Read NFC tags --answer '"nfc"' --source fallback 2>&1)
 expect "resolve: a Choice answer outside the options is refused" "$?" 2
 out=$(cd "$work/clean" && "$S/decide" --resolve out-of-bounds Read NFC tags --answer '"none"' --source fallback)
@@ -326,6 +452,7 @@ expect "profile: check calls Jev with an existing-app profile" "$?:$(called):$(p
 reset_stub
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" check-business-rules-in-view "$work/existing/$view")
 expect "profile: decide calls Jev with an existing-app profile" "$?:$(called):$(printf '%s\n' "$out" | jq -r .source)" "0:yes:jev"
+printf '// edit\n' >>"$work/existing/$view"
 printf '{"code_may_leave_machine": false}\n' >"$work/existing/ios-architecture.json"
 reset_stub
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/check" "$work/existing" "$view")
@@ -344,6 +471,7 @@ out=$("$S/migration-sort" "$work/legacy")
 expect "migration-sort: exit 3 with 1 pending file" "$?" 3
 expect "migration-sort: grep pass" "$(printf '%s\n' "$out" | grep -v '^pending' | paste -sd' ' -)" "APIClient.swift: service (script) AppDelegate.swift: shell (script) CartTotalsTests.swift: test (script) Colors.generated.swift: none (script) Money.swift: domain (script) OrdersViewController.swift: feature (script)"
 has "migration-sort: ambiguous file goes to decide" "$out" "pending: CheckoutViewController.swift: migration-layer: escalate=fallback tier=small reason=code_may_not_leave_machine; next: run scripts/decide migration-layer CheckoutViewController.swift, give only its request object to a subagent of tier small, record that answer with scripts/decide --resolve migration-layer CheckoutViewController.swift --answer <json> --source fallback, then run scripts/migration-sort again"
+printf '// edit\n' >>"$work/legacy/CheckoutViewController.swift"
 profile "$work/legacy" true
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/choice "$S/migration-sort" "$work/legacy" CheckoutViewController.swift)
 expect "migration-sort: Jev sorts the ambiguous file and names the model" "$?:$out" "0:CheckoutViewController.swift: feature (jev)
@@ -372,10 +500,11 @@ out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/band "$S/decide" che
 expect "decide: a security decision below threshold exits 3" "$?" 3
 expect "decide: a security decision below threshold escalates to a medium fallback" "$(printf '%s\n' "$out" | jq -c '[.source, .escalate, .fallback_tier, .reason, .answer, (.request.questions | keys)]')" '["jev","fallback","medium","below_threshold",[],["number_sensitive","public_value_sensitive"]]'
 
-out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/decide" check-personal-data-in-log "$d/log.swift")
+cp "$d/log.swift" "$d/clear.swift"
+out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/decide" check-personal-data-in-log "$d/clear.swift")
 expect "decide: log check clears at a low score" "$?:$(printf '%s\n' "$out" | jq -c .answer)" "0:[]"
 
-out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/log-low "$S/decide" check-personal-data-in-log "$d/log.swift")
+out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/log-low "$S/decide" check-personal-data-in-log "$d/clear.swift")
 expect "decide: log check clears at 0.25 or less" "$?:$(printf '%s\n' "$out" | jq -c '[.answer, has("escalate")]')" '0:[[],false]'
 cp "$fx/calibration/trust/parsed-deeplink.swift" "$d/trust.swift"
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/trust-low "$S/decide" check-trust-boundary-input "$d/trust.swift")
@@ -445,33 +574,40 @@ cp "$S/../template/Packages/Networking/Sources/Networking/LiveHTTPClient.swift" 
 expect "decide: the template HTTP client skips Jev" "$(tb_source "$d/tb.swift")" script
 
 reset_stub
+printf 'logger.info("no key")\n' >>"$d/log.swift"
 out=$("$S/decide" check-personal-data-in-log "$d/log.swift")
 expect "decide: no key exits 3 without a call" "$?:$(called)" "3:no"
 expect "decide: no key result" "$(printf '%s\n' "$out" | jq -c '[.escalate, .fallback_tier, .reason, .answer]')" '["fallback","medium","no_api_key",null]'
 expect "decide: escalation carries the exact question and input" "$(printf '%s\n' "$out" | jq -c '[.request.state.file.path, (.request.state.file.content | test("patient.age")), (.request.questions.number_sensitive.instructions | length > 0), (.request.thresholds | keys)]')" '["log.swift",true,true,["number_sensitive","public_value_sensitive"]]'
 
 reset_stub
-out=$(STUB_KEYCHAIN=kc-key-456 STUB_BODY=$fx/responses/clear "$S/decide" check-personal-data-in-log "$d/log.swift")
+out=$(STUB_KEYCHAIN=kc-key-456 STUB_BODY=$fx/responses/clear "$S/decide" check-personal-data-in-log "$d/clear.swift")
 expect "decide: key from the Keychain" "$?:$(cat "$STUB_LOG.stdin")" '0:header = "Authorization: Bearer kc-key-456"'
 
 reset_stub
+printf '// edit\n' >>"$d/view.swift"
 out=$(TYPESAFE_API_KEY='bad key"' "$S/decide" check-business-rules-in-view "$d/view.swift")
 expect "decide: invalid key exits 3 without a call" "$?:$(called):$(printf '%s\n' "$out" | jq -r .reason)" "3:no:invalid_api_key"
 
+printf '// edit\n' >>"$d/view.swift"
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag STUB_CODE=500 "$S/decide" check-business-rules-in-view "$d/view.swift")
 expect "decide: HTTP error escalates to fallback" "$?:$(printf '%s\n' "$out" | jq -r '[.escalate, .fallback_tier, .reason] | join(" ")')" "3:fallback small http_500"
 
+printf '// edit\n' >>"$d/view.swift"
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag STUB_EXIT=28 "$S/decide" check-business-rules-in-view "$d/view.swift")
 expect "decide: network error or timeout escalates to fallback" "$?:$(printf '%s\n' "$out" | jq -r .reason)" "3:network"
 
+printf '// edit\n' >>"$d/view.swift"
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/bad "$S/decide" check-business-rules-in-view "$d/view.swift")
 expect "decide: malformed answer escalates to fallback" "$?:$(printf '%s\n' "$out" | jq -r .reason)" "3:bad_response"
 
 profile "$d" false
 reset_stub
+printf '// edit\n' >>"$d/view.swift"
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" check-business-rules-in-view "$d/view.swift")
 expect "decide: code_may_leave_machine false exits 3 without a call" "$?:$(called):$(printf '%s\n' "$out" | jq -r .reason)" "3:no:code_may_not_leave_machine"
 rm "$d/ios-architecture.json"
+printf '// no profile\n' >>"$d/view.swift"
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" check-business-rules-in-view "$d/view.swift")
 expect "decide: missing profile exits 3 without a call" "$?:$(called):$(printf '%s\n' "$out" | jq -r .reason)" "3:no:code_may_not_leave_machine"
 profile "$d" true
@@ -483,12 +619,17 @@ printf 'let logger = Logger()\nlogger.info("key %s%s")\n' AKIA IOSFODNN7EXAMPLE 
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" check-personal-data-in-log "$d/secret.swift")
 expect "decide: a file with a secret never leaves the machine" "$?:$(called):$(printf '%s\n' "$out" | jq -r .reason)" "3:no:secret_in_input"
 
+evidence=$(cat "$HOME"/.local/state/ios-architecture/*.json)
+hasnt "decide: local evidence omits source" "$evidence" 'patient.age'
+hasnt "decide: local evidence omits secret literals" "$evidence" 'IOSFODNN7EXAMPLE'
+hasnt "decide: local evidence omits API credentials" "$evidence" 'test-key-123'
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/choice "$S/decide" migration-layer "$d/layer.swift")
 expect "decide: choice decided" "$?:$(printf '%s\n' "$out" | jq -c '[.answer, .probabilities.feature]')" '0:["feature",0.98]'
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/choice-low "$S/decide" migration-layer "$d/layer.swift")
 expect "decide: choice below threshold exits 4" "$?:$(printf '%s\n' "$out" | jq -r .escalate)" "4:orchestrator"
+reset_stub
 out=$(cd "$d" && TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/choice-low "$S/decide" --resolve migration-layer layer.swift --answer '"service"' --source orchestrator)
-expect "decide: an orchestrator answer of a non-security decision is recorded" "$?:$(printf '%s\n' "$out" | jq -c '[.source, .answer]')" '0:["orchestrator","service"]'
+expect "decide: an orchestrator answer of a non-security decision is recorded" "$?:$(called):$(printf '%s\n' "$out" | jq -c '[.source, .answer]')" '0:no:["orchestrator","service"]'
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/choice-low "$S/migration-sort" "$d" layer.swift)
 expect "decide: the recorded orchestrator answer applies" "$?:$out" "0:layer.swift: service (orchestrator)"
 rm "$d/$store"
@@ -510,7 +651,7 @@ out=$(cd "$d" && TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/oob-none 
 expect "decide: out-of-bounds Noul low decides none" "$?:$(printf '%s\n' "$out" | jq -c '[.source, .answer, .probabilities.row_applies, has("escalate")]')" '0:["jev","none",0.04,false]'
 out=$(cd "$d" && TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/oob-band "$S/decide" out-of-bounds Support a game controller)
 expect "decide: out-of-bounds Noul in the band escalates" "$?:$(printf '%s\n' "$out" | jq -c '[.escalate, .answer, (.request.questions | keys), .request.thresholds.row_applies]')" '4:["orchestrator","lifecycle-extensions",["row","row_applies"],{"yes":0.7,"no":0.4}]'
-out=$(cd "$d" && TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/oob-gate-only "$S/decide" out-of-bounds Support a game controller)
+out=$(cd "$d" && TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/oob-gate-only "$S/decide" out-of-bounds Support a second game controller)
 expect "decide: an answer without the companion Noul escalates to fallback" "$?:$(printf '%s\n' "$out" | jq -r .reason)" "3:bad_response"
 jq 'del(.no_match)' "$S/../decisions/out-of-bounds.json" >"$work/skill/decisions/oob-no-match.json"
 err=$(cd "$d" && "$work/skill/scripts/decide" oob-no-match x 2>&1)
@@ -552,6 +693,7 @@ expect "guard: check uses a mktemp template" "$?:$out" "0:check: 0 violations, 0
 out=$(PATH=$gpath TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/route "$S/route" "$work/goodjev" Helper.swift 2>&1)
 expect "guard: route uses a mktemp template" "$?" 0
 hasnt "guard: route output" "$out" "mktemp without a template"
+printf '// guard\n' >>"$d/view.swift"
 out=$(PATH=$gpath TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" check-business-rules-in-view "$d/view.swift" 2>&1)
 expect "guard: decide uses a mktemp template" "$?:$(printf '%s\n' "$out" | jq -r .source 2>/dev/null)" "0:jev"
 out=$(PATH=$gpath "$S/migration-sort" "$work/legacy" Money.swift 2>&1)
