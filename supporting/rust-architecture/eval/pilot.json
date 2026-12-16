@@ -1,0 +1,99 @@
+{
+  "plan": {
+    "baseline_tree": "1d9f55e8c99f31376d372070690834bf41d1b09f",
+    "skills": {
+      "old": "df5cb4620465243912f2e55cbad7601fd8add444972a56e94f5e01d538078801",
+      "new": "35b2ae97581cb579e42be8435bc8ab49628b7a10f62d146d4048c8ec59521d4d"
+    },
+    "cases": {
+      "R01": "49f871890a5d2dec0f3ff45b66a760bb698e4fccdd3fc0a52a7cea466cacfe19",
+      "R02": "b048169dece29fabddede2ffee0397ff4496673f261704bb89f156ce611d5265",
+      "R03": "a4b1f78c3110664c8308fa0914a88211a4913d554f1d4622248f44b8e62b99e1",
+      "R04": "db19d69c68adc74d2da026be0fd6ed751de3d3a9657b2607d6e0eba12c0b007f",
+      "R05a": "760fd3cb951f9b9c3dee33db4c5e669cd6839c89ab2fc5d5da1d8ddee747da81",
+      "R05b": "1efaf49e217bf7b6cc6cd127c46d14536f5ed4bbe7092cc3aaffe2914833a962",
+      "R06": "5f03b644dd0f06bfac0c0ab616f8f2ff6154f443db66734f5f279a10f761bb1e"
+    },
+    "grader": "24cbf69e1162ce5096444d5a4c376e7558cc7bbe40d9dd3a1b71d41fd0b61b79"
+  },
+  "starter_builds": {
+    "old": [
+      "R02",
+      "R03",
+      "R04",
+      "R06"
+    ],
+    "new": [
+      "R02",
+      "R03",
+      "R04",
+      "R06"
+    ]
+  },
+  "controls": {
+    "R01": {
+      "reference": {
+        "passed": true
+      },
+      "mutation": {
+        "passed": false,
+        "failure": "blank title"
+      }
+    },
+    "R02": {
+      "reference": {
+        "passed": true
+      },
+      "mutation": {
+        "passed": false,
+        "failure": "behavior"
+      }
+    },
+    "R03": {
+      "reference": {
+        "passed": true
+      },
+      "mutation": {
+        "passed": false,
+        "failure": "behavior"
+      }
+    },
+    "R04": {
+      "reference": {
+        "passed": true
+      },
+      "mutation": {
+        "passed": false,
+        "failure": "legacy CLI"
+      }
+    },
+    "R05a": {
+      "reference": {
+        "passed": true
+      },
+      "mutation": {
+        "passed": false,
+        "failure": "review"
+      }
+    },
+    "R05b": {
+      "reference": {
+        "passed": true
+      },
+      "mutation": {
+        "passed": false,
+        "failure": "review"
+      }
+    },
+    "R06": {
+      "reference": {
+        "passed": true
+      },
+      "mutation": {
+        "passed": false,
+        "failure": "behavior"
+      }
+    }
+  },
+  "model_runs": 0
+}
