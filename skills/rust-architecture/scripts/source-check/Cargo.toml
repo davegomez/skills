@@ -1,0 +1,16 @@
+[package]
+name = "rust-architecture-source-check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+syn = { version = "2.0.119", default-features = false, features = ["full", "parsing", "visit"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
