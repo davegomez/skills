@@ -28,6 +28,21 @@ Give only the prompt and one row of `cases.md` to each standalone skill. Compare
 
 ## Issue #2 pilot review
 
-Both standalone copies matched all 21 routing and reporting decisions. Each GPT-6.3 Astra worker saw one skill and all cases in a single batch without this key. This tests planning, not execution or consistency across fresh sessions.
+The initial grading reported 21 of 21 matches for each skill. The [answer summaries](answers.md) are not the complete original responses, so the scores cannot be independently verified from this record. Each GPT-6.3 Astra worker saw one standalone skill and all cases in a single batch without this key. This tests planning, not execution or consistency across fresh sessions.
 
 The [Swift](../ios-architecture/tests/session/check.py) and [Rust](../rust-architecture/tests/retry/check.py) checks used local compute and no paid APIs. Each script records setup, timing and the one-line repair. Both caught seeded defects that ordinary tests missed. The Rust defect also survived a two-call check. Keep these checks optional for small reducers. Try a real change with independently reviewed bounds before considering a CI gate.
+
+A separate GPT-6.3 Astra reviewer inspected the properties, source mappings and bounds for the saved runs. The Swift oracle derives state from session history rather than the reducer’s guard. Three fresh requests allow at most nine events: one begin, one completion and one explicit ending each. The Rust harness compares credits against prior input IDs, not the ledger mask, after each of three sequential calls. Four possible IDs give 64 traces. Neither result covers real scheduling or persistence.
+
+From the repo root, with the tools already set up locally:
+
+```sh
+# Fresh runs: neither reads nor updates a saved pass.
+python3 supporting/ios-architecture/tests/session/check.py
+python3 supporting/rust-architecture/tests/retry/check.py
+
+# Optional historical comparison only; requires matching tool versions.
+python3 -I supporting/verification/check_evidence.py -v
+```
+
+[session.pass](session.pass) and [retry.pass](retry.pass) are the final `PASS` line and tool versions copied from successful runs. SHA-256 covers the source, `check.py` (together including property, assumptions and bounds) and version text, separated by NUL bytes. The comparison requires the entire record to match and tests rejection after changing each implementation, bound or tool version without replacing the record. Missing, invalid or stale evidence gives no current result. Rerun the relevant pilot; a fresh run on different tools needs no snapshot update. These records check correspondence, not authenticity.
