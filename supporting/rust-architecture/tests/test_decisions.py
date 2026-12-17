@@ -42,6 +42,7 @@ class Decisions(unittest.TestCase):
                 },
             )
         )
+        self.store = self.home / ".local/state/rust-architecture"
         self.config = self.home / ".config/rust-architecture"
         self.config.mkdir(parents=True)
         self.spec = semantic.definition()
@@ -119,8 +120,9 @@ class Decisions(unittest.TestCase):
         self.assertEqual(request["target"], "main.rs")
         self.assertNotIn("synthetic marker", json.dumps(request))
         self.assertNotIn("probabilities", request)
-        self.assertFalse(self.resolve(pending, [])["pending"])
-        self.assertEqual(self.decide()["source"], "fallback")
+        with patch.dict(os.environ, TYPESAFE_API_KEY="test-only"):
+            self.assertFalse(self.resolve(pending, [])["pending"])
+            self.assertEqual(self.decide()["source"], "fallback")
         with self.assertRaises(ValueError):
             self.resolve(pending, ["domain_effect"])
         self.network.assert_not_called()
@@ -136,6 +138,111 @@ class Decisions(unittest.TestCase):
             self.assertTrue(self.decide()["pending"])
         self.configure(code_may_leave_machine=False)
         self.assertTrue(self.decide()["request"]["local_only"])
+
+    def test_pending_scores_replay_without_changing_fallback_authority(self):
+        self.respond(sensitive_log=0.5)
+        pending = self.decide()
+        self.assertIn("sensitive_log", pending["pending"])
+        self.respond(sensitive_log=0.01)
+        self.assertEqual(self.decide(), pending)
+        os.environ.pop("TYPESAFE_API_KEY")
+        self.assertEqual(self.decide(), pending)
+        accepted = self.resolve(pending, ["sensitive_log"])
+        self.assertEqual(accepted["answer"], ["sensitive_log"])
+        self.assertEqual(self.decide(), accepted)
+        self.network.assert_called_once()
+
+    def test_unscored_review_retries_only_when_eligible(self):
+        pending = self.decide()
+        self.assertEqual(pending["reason"], "no_api_key")
+        self.respond()
+        self.network.side_effect = TimeoutError()
+        self.assertEqual(self.decide()["reason"], "jev_unavailable")
+        self.configure(code_may_leave_machine=False)
+        self.respond(sensitive_log=0.99)
+        self.assertEqual(self.decide()["reason"], "local_only")
+        self.network.assert_called_once()
+        self.configure()
+        scored = self.decide()
+        self.assertEqual(scored["id"], pending["id"])
+        self.assertEqual(scored["answer"], ["sensitive_log"])
+        self.assertEqual(self.decide(), scored)
+        self.assertEqual(self.network.call_count, 2)
+
+    def test_invalid_cached_scores_cannot_clear_a_flag_or_trigger_a_retry(self):
+        self.respond(sensitive_log=0.99)
+        result = self.decide()
+        store = self.home / ".local/state/rust-architecture"
+        state = store / (result["id"] + ".json")
+        scores = result["probabilities"]
+        record = json.loads(state.read_text())
+        for invalid in [
+            None,
+            {},
+            {"sensitive_log": 0.99},
+            scores | {"unexpected": 0},
+            *(scores | {"raw_input": p} for p in [True, "0", -1, 1.1, float("nan")]),
+        ]:
+            state.write_text(json.dumps(record | {"probabilities": invalid}))
+            with self.assertRaises(ValueError):
+                self.decide()
+            with self.assertRaises(ValueError):
+                self.resolve(result, ["sensitive_log"])
+        for change in [{"flags": []}, {"pending": []}]:
+            state.write_text(json.dumps(record | change))
+            with self.assertRaises(ValueError):
+                self.decide()
+            with self.assertRaises(ValueError):
+                self.resolve(result, [])
+        self.network.assert_called_once()
+
+    def test_legacy_flags_survive_first_cached_score(self):
+        result = self.decide()
+        store = self.home / ".local/state/rust-architecture"
+        state = store / (result["id"] + ".json")
+        pending = sorted(set(self.labels) - {"sensitive_log"})
+        state.write_text(json.dumps({"flags": ["sensitive_log"], "pending": pending}))
+        self.respond(sensitive_log=0.01)
+        with (
+            patch.object(semantic, "save", side_effect=OSError("private detail")),
+            self.assertRaisesRegex(OSError, "sensitive_log"),
+        ):
+            self.decide()
+        self.network.assert_not_called()
+        self.assertEqual(json.loads(state.read_text())["flags"], ["sensitive_log"])
+        scored = self.decide()
+        self.assertEqual(scored["answer"], ["sensitive_log"])
+        self.assertEqual(self.decide(), scored)
+        with self.assertRaises(semantic.ReviewDisagreement):
+            self.resolve(result, [])
+        self.network.assert_called_once()
+
+    def test_partial_score_write_protects_new_and_legacy_flags(self):
+        self.use_thresholds(dict.fromkeys(self.labels, {"no": 0.05, "yes": 0.9}))
+        result = self.decide()
+        path = self.store / (result["id"] + ".json")
+        semantic.save(path, {"flags": ["raw_input"], "pending": ["sensitive_log"]})
+        self.respond(sensitive_log=0.99)
+        save = semantic.save
+
+        def fail_id_write(dest, record):
+            if dest == path:
+                raise OSError("disk full")
+            save(dest, record)
+
+        with (
+            patch.object(semantic, "save", side_effect=fail_id_write),
+            self.assertRaisesRegex(OSError, "sensitive_log"),
+        ):
+            self.decide()
+        with self.assertRaisesRegex(ValueError, "no matching pending review"):
+            self.resolve(result, [])
+        self.configure(regulated_data=True)
+        other = self.decide()
+        self.assertEqual(other["answer"], ["raw_input", "sensitive_log"])
+        with self.assertRaises(semantic.ReviewDisagreement):
+            self.resolve(other, [])
+        self.network.assert_called_once()
 
     def test_no_author_clear_or_invalid_answer(self):
         self.respond(sensitive_log=0.99)
@@ -250,11 +357,314 @@ class Decisions(unittest.TestCase):
         pending = self.decide()
         store = self.home / ".local/state/rust-architecture"
         state = store / (pending["id"] + ".json")
-        record = json.loads(state.read_text()) | {"disputed": ["sensitive_log"]}
+        record = {
+            "flags": pending["answer"],
+            "pending": pending["pending"],
+            "disputed": ["sensitive_log"],
+        }
         state.write_text(json.dumps(record))
         self.assertEqual(self.decide()["escalate"], "operator")
         with self.assertRaises(semantic.ReviewDisagreement):
             self.resolve(pending, [])
+        self.network.assert_called_once()
+
+    def adjudicate(self, result, answer, **changes):
+        options = {
+            "adjudicate": result["id"],
+            "answer": answer,
+            "rationale": "Confirmed with regression test",
+            "reference": "tests/caller.rs:12",
+        }
+        return self.decide(**(options | changes))
+
+    def test_retained_flags_cover_pending_clear_and_new_contexts(self):
+        caller = Path("caller.rs")
+        (self.root / caller).write_text("fn caller() {}")
+        clear = self.decide()
+        self.resolve(clear, [])
+        pending = self.decide(context=[caller])
+        self.configure(regulated_data=True)
+        self.resolve(self.decide(), self.labels)
+        self.configure()
+        flags = sorted(self.labels)
+        self.assertEqual(self.decide()["answer"], flags)
+        with self.assertRaises(ValueError):
+            self.resolve(clear, [])
+        self.assertEqual(self.decide(context=[caller])["answer"], flags)
+        (self.root / caller).write_text("fn changed() {}")
+        self.assertEqual(self.decide(context=[caller])["answer"], flags)
+        with patch.object(semantic, "syntax_evidence", return_value=None):
+            review = self.decide()
+            self.assertTrue(review["request"]["local_only"])
+            self.assertEqual(review["answer"], flags)
+        with patch.object(
+            semantic, "definition", return_value=self.spec | {"revision": 100}
+        ):
+            self.assertEqual(self.decide()["answer"], [])
+        old = self.file.read_bytes()
+        self.file.write_bytes(old + b"\n")
+        self.assertEqual(self.decide()["answer"], [])
+        self.file.write_bytes(old)
+        (self.root / caller).write_text("fn caller() {}")
+        with self.assertRaises(semantic.ReviewDisagreement):
+            self.resolve(pending, ["raw_input"], context=[caller])
+        blocked = self.decide()
+        self.assertEqual(blocked["answer"], flags)
+        self.assertEqual(blocked["disputed"], sorted(set(flags) - {"raw_input"}))
+        with self.assertRaises(ValueError):
+            self.adjudicate(pending, [])
+        self.network.assert_not_called()
+
+    def test_scored_flag_follows_target_until_human_clearance(self):
+        caller = Path("caller.rs")
+        context = [caller]
+        (self.root / caller).write_text("fn caller() {}")
+        self.resolve(self.decide(context=context), [], context=context)
+        (self.root / caller).write_text("fn pending() {}")
+        older = self.decide(context=context)
+        self.respond(sensitive_log=0.99)
+        scored = self.decide()
+        flags = ["sensitive_log"]
+        self.assertNotIn("sensitive_log", scored["pending"])
+        self.assertEqual(self.decide(), scored)
+        os.environ.pop("TYPESAFE_API_KEY")
+        self.assertEqual(self.decide(context=context)["answer"], flags)
+        self.resolve(older, flags, context=context)
+        (self.root / caller).write_text("fn caller() {}")
+        self.assertEqual(self.decide(context=context)["answer"], flags)
+        (self.root / caller).write_text("fn changed() {}")
+        other = self.decide(context=context)
+        self.assertEqual(other["answer"], flags)
+        self.assertEqual(other["probabilities"], {})
+        with self.assertRaises(semantic.ReviewDisagreement):
+            self.resolve(other, [], context=context)
+        self.assertEqual(self.decide()["disputed"], flags)
+        self.adjudicate(other, [])
+        (self.root / caller).write_text("fn pending() {}")
+        self.respond(sensitive_log=0.99)
+        self.assertEqual(self.decide(context=context)["answer"], [])
+        self.assertEqual(self.decide()["answer"], [])
+        self.assertEqual(self.decide()["probabilities"], scored["probabilities"])
+        self.resolve(scored, [])
+        self.network.assert_called_once()
+        (self.root / caller).write_text("fn fresh() {}")
+        fresh = self.decide(context=context)
+        self.assertEqual(fresh["answer"], flags)
+        self.assertEqual(self.decide(context=context), fresh)
+        self.assertEqual(self.decide()["answer"], flags)
+        self.assertEqual(self.network.call_count, 2)
+
+    def test_settled_score_cannot_authorize_fallback(self):
+        self.use_thresholds(dict.fromkeys(self.labels, {"no": 0.05, "yes": 0.9}))
+        self.respond(sensitive_log=0.99)
+        scored = self.decide()
+        self.assertEqual(scored["pending"], [])
+        self.assertEqual(self.decide(), scored)
+        with self.assertRaisesRegex(ValueError, "no matching pending review"):
+            self.resolve(scored, [])
+        self.configure(regulated_data=True)
+        self.assertEqual(self.decide()["answer"], ["sensitive_log"])
+        self.network.assert_called_once()
+
+    def test_carried_flag_can_be_disputed_even_if_all_scores_clear(self):
+        self.use_thresholds(dict.fromkeys(self.labels, {"no": 0.05, "yes": 0.9}))
+        first = self.decide()
+        self.resolve(first, ["raw_input"])
+        self.respond()
+        caller = Path("caller.rs")
+        (self.root / caller).write_text("fn caller() {}")
+        pending = self.decide(context=[caller])
+        self.assertEqual(pending["answer"], ["raw_input"])
+        self.assertEqual(pending["escalate"], "fallback")
+        self.assertEqual(self.decide(context=[caller]), pending)
+        with self.assertRaises(semantic.ReviewDisagreement):
+            self.resolve(pending, [], context=[caller])
+        self.assertEqual(self.decide()["disputed"], ["raw_input"])
+        with self.assertRaises(ValueError):
+            self.adjudicate(first, [])
+        self.configure(regulated_data=True)
+        final = self.adjudicate(pending, [])
+        self.assertEqual(
+            final,
+            {"id": pending["id"], "source": "operator", "answer": [], "pending": []},
+        )
+        self.configure()
+        self.assertEqual(self.decide(context=[caller]), final)
+        self.assertEqual(self.decide()["answer"], [])
+        with self.assertRaises(ValueError):
+            self.resolve(pending, [], context=[caller])
+        with self.assertRaises(ValueError):
+            self.adjudicate(pending, ["raw_input"])
+        self.configure(regulated_data=True)
+        later = self.decide()
+        self.assertEqual(later["escalate"], "fallback")
+        self.resolve(later, ["raw_input"])
+        self.configure()
+        self.assertEqual(self.decide(context=[caller])["answer"], ["raw_input"])
+        self.assertEqual(self.decide()["answer"], ["raw_input"])
+        self.network.assert_called_once()
+
+    def test_operator_preserves_undisputed_flags_and_records_both_answers(self):
+        self.respond(sensitive_log=0.99)
+        result = self.decide()
+        with self.assertRaises(ValueError):
+            self.adjudicate(result, [])
+        with self.assertRaises(semantic.ReviewDisagreement):
+            self.resolve(result, ["domain_effect"])
+        for changes in [
+            {"answer": []},
+            {"answer": None},
+            {"answer": ["unknown"]},
+            {"answer": ["domain_effect"] * 2},
+            {"adjudicate": "0" * 64},
+            {"resolve": result["id"]},
+            {"reviewer": "operator"},
+        ]:
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.adjudicate(result, **({"answer": ["domain_effect"]} | changes))
+        for field in ("reference", "rationale"):
+            for value in [
+                None,
+                "  ",
+                "x\n",
+                "\u202eprivate",
+                "x" * 241,
+                "/private/file",
+                "see /tmp/file",
+                r"C:\private",
+                "a@example.org",
+                "test-only",
+                "token=private",
+                "sk_live_01234567890123",
+            ]:
+                with (
+                    self.subTest(field=field, value=value),
+                    self.assertRaises(ValueError),
+                ):
+                    self.adjudicate(result, ["domain_effect"], **{field: value})
+        with (
+            patch.object(
+                semantic, "definition", return_value=self.spec | {"revision": 100}
+            ),
+            self.assertRaises(ValueError),
+        ):
+            self.adjudicate(result, ["domain_effect"])
+        old = self.file.read_bytes()
+        self.file.write_bytes(old + b"\n")
+        with self.assertRaises(ValueError):
+            self.adjudicate(result, ["domain_effect"])
+        self.file.write_bytes(old)
+        flags = ["domain_effect", "raw_input", "sensitive_log"]
+        final = self.adjudicate(result, flags)
+        self.assertEqual(self.decide(), final)
+        self.assertEqual(final["answer"], flags)
+        record = json.loads((self.store / (result["id"] + ".json")).read_text())
+        self.assertEqual(record["rationale"], "Confirmed with regression test")
+        self.assertEqual(record["evidence"], "tests/caller.rs:12")
+        self.assertEqual(record["dispute"]["flags"], ["sensitive_log"])
+        self.assertEqual(record["dispute"]["fallback_answer"], ["domain_effect"])
+        self.assertNotIn("regression test", json.dumps(final))
+        self.configure(regulated_data=True)
+        self.assertEqual(self.decide()["answer"], flags)
+        self.network.assert_called_once()
+
+    def test_invalid_dispute_and_disposition_fail_closed(self):
+        self.respond(sensitive_log=0.99)
+        result = self.decide()
+        with self.assertRaises(semantic.ReviewDisagreement):
+            self.resolve(result, ["raw_input"])
+        (scope,) = self.store.glob("dispute-*.json")
+        original = json.loads(scope.read_text())
+        for change in [
+            {"dispute": None},
+            {"dispute": original["dispute"] | {"disputed": ["raw_input"]}},
+            {"retained": ["unowned_task"]},
+        ]:
+            semantic.save(scope, original | change)
+            with self.assertRaises(ValueError):
+                self.decide()
+            with self.assertRaises(ValueError):
+                self.adjudicate(result, ["raw_input"])
+        semantic.save(scope, original)
+        self.adjudicate(result, ["raw_input"])
+        path = self.store / (result["id"] + ".json")
+        record = json.loads(path.read_text())
+        for change in [{"answer": []}, {"evidence": ""}, {"dispute": None}]:
+            semantic.save(path, record | change)
+            with self.assertRaises(ValueError):
+                self.decide()
+        self.network.assert_called_once()
+
+    def test_partial_writes_and_legacy_answers(self):
+        result = self.decide()
+        path = self.store / (result["id"] + ".json")
+        accepted = {
+            "id": result["id"],
+            "source": "fallback",
+            "pending": [],
+            "answer": ["raw_input"],
+        }
+        semantic.save(path, accepted)
+        self.assertEqual(self.decide(), accepted)
+        self.configure(regulated_data=True)
+        other = self.decide()
+        self.assertEqual(other["answer"], ["raw_input"])
+        save = semantic.save
+
+        def fail_id_write(dest, record):
+            if dest.name == other["id"] + ".json":
+                raise OSError("disk full")
+            save(dest, record)
+
+        with (
+            patch.object(semantic, "save", side_effect=fail_id_write),
+            self.assertRaises(OSError),
+        ):
+            self.resolve(other, ["domain_effect", "raw_input"])
+        self.configure()
+        self.assertEqual(self.decide()["answer"], ["domain_effect", "raw_input"])
+        self.configure(regulated_data=True)
+        with self.assertRaises(semantic.ReviewDisagreement):
+            self.resolve(other, [])
+        with (
+            patch.object(semantic, "save", side_effect=fail_id_write),
+            self.assertRaises(OSError),
+        ):
+            self.adjudicate(other, [])
+        self.assertEqual(self.decide()["escalate"], "operator")
+
+        def fail_target_write(dest, record):
+            if dest.name.startswith("dispute-"):
+                raise OSError("disk full")
+            save(dest, record)
+
+        with (
+            patch.object(semantic, "save", side_effect=fail_target_write),
+            self.assertRaises(OSError),
+        ):
+            self.adjudicate(other, [])
+        self.assertEqual(self.decide()["source"], "operator")
+        self.configure()
+        self.assertEqual(self.decide()["answer"], [])
+        self.network.assert_not_called()
+
+    def test_legacy_target_dispute_cannot_be_adjudicated_without_opposing_answer(self):
+        self.respond()
+        result = self.decide()
+        scope = semantic.digest([str(self.file), self.file.read_text(), self.spec])
+        semantic.save(
+            self.store / f"dispute-{scope}.json",
+            {
+                "id": result["id"],
+                "flags": [],
+                "pending": result["pending"],
+                "disputed": ["sensitive_log"],
+            },
+        )
+        with self.assertRaises(ValueError):
+            self.adjudicate(result, [])
+        self.configure(regulated_data=True)
+        self.assertEqual(self.decide()["escalate"], "operator")
         self.network.assert_called_once()
 
     def test_automatic_jev_uses_only_shipped_logging_thresholds(self):
@@ -263,6 +673,7 @@ class Decisions(unittest.TestCase):
         )
         others = ["domain_effect", "raw_input", "unowned_task"]
         for score in (0.05, 0.051, 0.899, 0.90):
+            self.file.write_text(f"fn main() {{}} // threshold case {score}")
             self.respond(
                 raw_input=1, domain_effect=0, sensitive_log=score, unowned_task=1
             )
@@ -320,6 +731,7 @@ class Decisions(unittest.TestCase):
             self.assertEqual(result["pending"], [label])
             self.assertEqual(result["answer"], [])
             self.assertEqual(result["reason"], "syntax_review")
+            self.assertEqual(self.decide(), result)
             self.resolve(result, [])
             self.assertEqual(self.decide()["source"], "fallback")
         for case in ("zoom-range", "deadline-reap", "return-handle", "tracker-drained"):

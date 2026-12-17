@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from functools import cache
 from pathlib import Path
+from typing import Any
 
 from generate import PROFILE, read_profile, require, unique_keys
 
@@ -209,7 +210,7 @@ def syntax_evidence(code, store):
         return None
 
 
-def evaluate(profile, code, spec, bands):
+def evaluate(profile, code, spec, bands, path):
     if (
         not profile
         or not profile["code_may_leave_machine"]
@@ -223,6 +224,8 @@ def evaluate(profile, code, spec, bands):
         return {}, "no_api_key"
     if not bands:
         return {}, "uncalibrated"
+    # Retire offline fallback authority before paying, even if the score cannot be saved.
+    path.unlink(missing_ok=True)
     try:
         scores = score(spec, code, key)
     except (
@@ -251,10 +254,11 @@ class ReviewDisagreement(ValueError):
     """A blocked decision, not a usage error."""
 
 
-def disagreement_message(identity, flags, pending, disputed):
+def disagreement_message(record):
     return (
-        f"review disagreement id={identity} flags={sorted(flags)} "
-        f"pending={sorted(pending)} disputed={sorted(disputed)}; report to the human operator"
+        f"review disagreement id={record['id']} flags={record['flags']} "
+        f"pending={record['pending']} disputed={record['disputed']} "
+        f"fallback_answer={record.get('fallback_answer', 'unavailable')}; report to the human operator"
     )
 
 
@@ -281,7 +285,179 @@ def source(root, relative):
     return file.read_bytes().decode("utf-8")
 
 
-def decide(root, relative, *, resolve=None, reviewer=None, answer=None, context=()):
+def conflicts(flags, pending, verdict):
+    return (flags - verdict) | (verdict - flags - pending)
+
+
+def check_dispute(record, labels):
+    require(
+        isinstance(record, dict)
+        and isinstance(record.get("id"), str)
+        and re.fullmatch(r"[0-9a-f]{64}", record["id"]),
+        "invalid disagreement ID",
+    )
+    flags = checked_labels(record.get("flags"), labels)
+    pending = checked_labels(record.get("pending"), labels)
+    disputed = checked_labels(record.get("disputed"), labels)
+    fields = {"id", "flags", "pending", "disputed"}
+    if "fallback_answer" in record:
+        fields.add("fallback_answer")
+        verdict = checked_labels(record["fallback_answer"], labels)
+        require(disputed == conflicts(flags, pending, verdict), "inconsistent dispute")
+    else:
+        # Older disputes lack the opposing answer. They can block but not be closed.
+        require(not pending.intersection(disputed | flags), "invalid legacy dispute")
+    require(
+        set(record) == fields and pending and disputed, "invalid disagreement record"
+    )
+    return flags, pending, disputed
+
+
+def check_metadata(value):
+    require(
+        isinstance(value, str)
+        and 1 <= len(value) <= 240
+        and value.strip()
+        and value.isprintable()
+        and not SENSITIVE.search(value)
+        and not re.search(
+            r"(?<![\w.])[/\\]|[a-z]:[/\\]|xox[abprs]-|AIza[\w-]{35}|"
+            r"(?:password|passwd|token|secret|api[_-]?key|credential)\w*\s*[:=]",
+            value,
+            re.I,
+        ),
+        "expected short non-sensitive disposition metadata",
+    )
+
+
+def check_disposition(record, labels, identity):
+    dispute = record.get("dispute")
+    flags, _, disputed = check_dispute(dispute, labels)
+    require(
+        set(record)
+        == {"id", "source", "answer", "pending", "dispute", "rationale", "evidence"}
+        and record["id"] == dispute["id"] == identity
+        and record["source"] == "operator"
+        and record["pending"] == []
+        and "fallback_answer" in dispute,
+        "invalid operator disposition",
+    )
+    check_metadata(record["rationale"])
+    check_metadata(record["evidence"])
+    verdict = checked_labels(record["answer"], labels)
+    uncontested = flags.union(dispute["fallback_answer"]) - disputed
+    require(uncontested <= verdict, "keep all uncontested flags")
+    return verdict
+
+
+def final_answer(identity, reviewer, flags):
+    return {"id": identity, "source": reviewer, "answer": sorted(flags), "pending": []}
+
+
+def save_review(path, record, flags):
+    try:
+        save(path, record)
+    except OSError:
+        raise OSError(f"review not saved; flags={sorted(flags)}") from None
+
+
+def save_target(path, retained, cleared, dispute=None):
+    state = {"retained": sorted(retained), "cleared": sorted(cleared - retained)}
+    if dispute is not None:
+        state["dispute"] = dispute
+    save_review(path, state, retained)
+
+
+def protect(target, retained, cleared, flags):
+    if flags - retained:
+        save_target(target, retained | flags, cleared)
+    return retained | flags
+
+
+def target_state(path, labels, adjudicate, answer, rationale, reference):
+    state: dict[str, Any] = (
+        load(path)
+        if path.exists() or path.is_symlink()
+        else {"retained": [], "cleared": []}
+    )
+    if "disputed" in state:
+        state = {"retained": [], "cleared": [], "dispute": state}
+    retained = checked_labels(state.get("retained"), labels)
+    cleared = checked_labels(state.get("cleared"), labels)
+    require(
+        state.keys() <= {"retained", "cleared", "dispute"} and not retained & cleared,
+        "invalid target review",
+    )
+    if "dispute" not in state:
+        require(adjudicate is None, "no matching open dispute")
+        return retained, cleared, None
+
+    dispute = state["dispute"]
+    flags, pending, _ = check_dispute(dispute, labels)
+    # Older disputes indexed only carried flags, not the original score's flags.
+    carried = flags & pending
+    require(retained in (flags, carried), "inconsistent retained flags")
+    original = dispute["id"]
+    result_path = path.parent / (original + ".json")
+    result = load(result_path) if result_path.exists() else {}
+    if result.get("source") == "operator":
+        # A prior close committed the disposition but not yet the target update.
+        require(
+            adjudicate is None and result.get("dispute") == dispute,
+            "already adjudicated",
+        )
+        verdict = check_disposition(result, labels, original)
+    elif adjudicate is not None:
+        require(
+            adjudicate == original and "fallback_answer" in dispute,
+            "no matching complete dispute",
+        )
+        require(
+            (checked_labels(result.get("flags"), labels) - cleared) | carried == flags
+            and checked_labels(result.get("pending"), labels) | carried == pending,
+            "dispute does not match original review",
+        )
+        result = final_answer(original, "operator", checked_labels(answer, labels))
+        result.update(dispute=dispute, rationale=rationale, evidence=reference)
+        verdict = check_disposition(result, labels, original)
+        key = os.environ.get("TYPESAFE_API_KEY")
+        require(
+            not key or (key not in rationale and key not in reference),
+            "sensitive disposition metadata",
+        )
+        save_review(result_path, result, verdict)
+    else:
+        return retained, cleared, dispute
+    # Older scores and accepted answers cannot reverse human clearance.
+    cleared = (cleared | flags) - verdict
+    save_target(path, verdict, cleared)
+    return verdict, cleared, None
+
+
+def decide(
+    root,
+    relative,
+    *,
+    resolve=None,
+    reviewer=None,
+    answer=None,
+    context=(),
+    adjudicate=None,
+    rationale=None,
+    reference=None,
+):
+    if adjudicate is not None:
+        require(resolve is None and reviewer is None, "conflicting review actions")
+    else:
+        require(
+            rationale is None and reference is None, "metadata requires adjudication"
+        )
+        if resolve is not None:
+            require(
+                reviewer == "fallback", "only a fallback subagent can resolve a review"
+            )
+        else:
+            require(reviewer is None and answer is None, "expected a review action")
     file = root / relative
     code = source(root, relative)
     require(
@@ -300,95 +476,126 @@ def decide(root, relative, *, resolve=None, reviewer=None, answer=None, context=
         "review state must be outside the project",
     )
     bands = thresholds(spec)
+    # Probabilities belong to an ID; positive evidence follows the target.
+    target = store / f"dispute-{digest([str(file), code, spec])}.json"
+    retained, cleared, dispute = target_state(
+        target, labels, adjudicate, answer, rationale, reference
+    )
+    if adjudicate is not None:
+        return final_answer(adjudicate, "operator", retained)
     evidence = syntax_evidence(code, store)
     identity = digest([str(file), code, extra, spec, profile, evidence])
     path = store / (identity + ".json")
-    # A dispute outranks every context-specific review of the same target.
-    dispute = store / f"dispute-{digest([str(file), code, spec])}.json"
-    if dispute.exists():
-        record = load(dispute)
-        identity = record.pop("id", None)
-        require(
-            isinstance(identity, str)
-            and re.fullmatch(r"[0-9a-f]{64}", identity)
-            and "disputed" in record,
-            "invalid disagreement record",
-        )
-    else:
-        record = load(path) if path.exists() else {}
-    flags = checked_labels(record.get("flags", []), labels)
-    pending = checked_labels(record.get("pending", []), labels)
+    record = (
+        load(path) if dispute is None and (path.exists() or path.is_symlink()) else {}
+    )
     if "disputed" in record:
-        disputed = checked_labels(record["disputed"], labels)
-        require(
-            set(record) == {"flags", "pending", "disputed"}
-            and pending
-            and disputed
-            and not pending.intersection(disputed | flags),
-            "invalid disagreement record",
-        )
-        reason = disagreement_message(identity, flags, pending, disputed)
+        dispute = record | {"id": identity}
+        flags, _, _ = check_dispute(dispute, labels)
+        dispute["flags"] = sorted(flags | retained)
+    if dispute is not None:
+        reason = disagreement_message(dispute)
         if resolve is not None:
             raise ReviewDisagreement(reason)
         return {
-            "id": identity,
+            "id": dispute["id"],
             "source": "disagreement",
             "evidence": evidence,
-            "answer": sorted(flags),
-            "pending": sorted(pending),
-            "disputed": sorted(disputed),
+            "answer": dispute["flags"],
+            "pending": dispute["pending"],
+            "disputed": dispute["disputed"],
             "reason": reason,
             "escalate": "operator",
         }
-    if resolve is not None:
-        require(reviewer == "fallback", "only a fallback subagent can resolve a review")
-        require(resolve == identity and pending, "no matching pending review")
-        verdict = checked_labels(answer, labels)
-        disputed = (flags - verdict) | (verdict - flags - pending)
-        if disputed:
-            save(dispute, record | {"id": identity, "disputed": sorted(disputed)})
-            raise ReviewDisagreement(
-                disagreement_message(identity, flags, pending, disputed)
-            )
-        record = {
-            "id": identity,
-            "source": reviewer,
-            "answer": sorted(verdict),
-            "pending": [],
-        }
-        save(path, record)
     if "source" in record:
-        require(
-            record.get("id") == identity
-            and record["source"] == "fallback"
-            and record.get("pending") == []
-            and set(record) == {"id", "source", "answer", "pending"},
-            "invalid fallback record",
-        )
-        checked_labels(record["answer"], labels)
-        return record
+        if record["source"] == "operator":
+            accepted = check_disposition(record, labels, identity)
+        else:
+            require(
+                record.get("id") == identity
+                and record["source"] == "fallback"
+                and record.get("pending") == []
+                and set(record) == {"id", "source", "answer", "pending"},
+                "invalid fallback record",
+            )
+            accepted = checked_labels(record["answer"], labels)
+        retained = protect(target, retained, cleared, accepted - cleared)
+        require(resolve is None, "no matching pending review")
+        return final_answer(identity, record["source"], retained)
+    flags = checked_labels(record.get("flags", []), labels)
+    pending = checked_labels(record.get("pending", []), labels)
+    require(
+        not record or ({"flags", "pending"} <= record.keys() and not flags & pending),
+        "invalid pending review",
+    )
     enabled = {k: v for k, v in (bands or {}).items() if k not in (evidence or {})}
-    if evidence is None:
-        scores, reason = {}, "syntax_unavailable"
-    elif any(
-        len(text.encode()) > LIMIT or SENSITIVE.search(text) for text in extra.values()
-    ):
-        scores, reason = {}, "restricted_input"
-    else:
-        # Syntax proves a pattern, not intent. Leave that label to the fallback.
-        scores, reason = evaluate(profile, code, spec, enabled)
-    pending = set(labels)
-    if scores:
-        flagged, pending = classify(scores, enabled)
-        flags.update(flagged)
-    pending.difference_update(flags)
-    save(path, {"flags": sorted(flags), "pending": sorted(pending)})
+    scores = {}
+    if "probabilities" in record:
+        scores = record.pop("probabilities")
+        require(
+            set(record) == {"flags", "pending"}
+            and isinstance(scores, dict)
+            and scores.keys() == labels
+            and all(probability(p) for p in scores.values()),
+            "invalid cached probabilities",
+        )
+        flagged, deferred = classify(scores, enabled)
+        # Earlier reviews may have retained flags from before scores were stored.
+        require(
+            flagged <= flags <= enabled.keys() and pending == deferred - flags,
+            "inconsistent scored review",
+        )
+    # Index legacy evidence before an eligible retry retires its pending record.
+    flags -= cleared
+    retained = protect(target, retained, cleared, flags)
+    reason = "uncertain"
+    if not scores and resolve is None:
+        if evidence is None:
+            reason = "syntax_unavailable"
+        elif any(
+            len(text.encode()) > LIMIT or SENSITIVE.search(text)
+            for text in extra.values()
+        ):
+            reason = "restricted_input"
+        else:
+            # Syntax proves a pattern, not intent. Leave that label to the fallback.
+            scores, reason = evaluate(profile, code, spec, enabled, path)
+        flags, pending = classify(scores, enabled) if scores else (set(), set(labels))
+        record = {"flags": sorted(flags), "pending": sorted(pending)}
+        if scores:
+            record["probabilities"] = scores
+        retained = protect(target, retained, cleared, flags)
+        save_review(path, record, retained)
+    # Confirm carried flags only; this ID's own scored flags are settled.
+    pending |= retained - flags
+    if resolve is not None:
+        require(
+            resolve == identity and record and pending,
+            "no matching pending review",
+        )
+        verdict = checked_labels(answer, labels)
+        disputed = conflicts(retained, pending, verdict)
+        if disputed:
+            dispute = {
+                "id": identity,
+                "flags": sorted(retained),
+                "pending": sorted(pending),
+                "disputed": sorted(disputed),
+                "fallback_answer": sorted(verdict),
+            }
+            save_target(target, retained, cleared, dispute=dispute)
+            raise ReviewDisagreement(disagreement_message(dispute))
+        # Publish cross-context protection before marking this ID final.
+        protect(target, retained, cleared, verdict)
+        record = final_answer(identity, reviewer, verdict)
+        save_review(path, record, verdict)
+        return record
     result = {
         "id": identity,
         "source": "jev" if scores else "local",
         "evidence": evidence,
         "probabilities": scores,
-        "answer": sorted(flags),
+        "answer": sorted(retained),
         "pending": sorted(pending),
     }
     if pending:

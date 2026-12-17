@@ -320,11 +320,23 @@ def review_context(parser):
     )
 
 
+class DecisionParser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse normally echoes unexpected arguments, including private metadata.
+        if any(
+            arg.partition("=")[0] in {"--adjudicate", "--rationale", "--evidence"}
+            for arg in sys.argv[2:]
+        ):
+            message = "invalid disposition or input; see decide --help"
+        super().error(message)
+
+
 def decision_cli():
-    parser = argparse.ArgumentParser(
+    parser = DecisionParser(
         prog="decide",
         allow_abbrev=False,
         description="Review one Rust file. Automatically sends eligible files to Jev for a paid review when the profile permits and TYPESAFE_API_KEY is set. Exit 0 clear, 1 flagged, 2 error, 3 pending review.",
+        epilog="Accepted flags follow the same target path, bytes and definition across contexts. On disagreement stop and report the original ID to the human operator. Only the human may use --adjudicate ID --answer JSON --rationale TEXT --evidence REF. Keep all undisputed flags. Each note: 1-240 printable characters, no secrets, source or absolute paths. Checks scope and format, not identity. Replay and recording never call Jev. Local state: ~/.local/state/rust-architecture/ (one writer).",
     )
     parser.add_argument("project", type=Path)
     parser.add_argument("file", type=Path)
@@ -336,20 +348,45 @@ def decision_cli():
     )
     parser.add_argument("--source", choices=["fallback"], help="who reviewed the file")
     parser.add_argument(
-        "--answer", metavar="JSON", help="JSON array of flagged labels, [] if clear"
+        "--adjudicate",
+        metavar="ID",
+        help="human only, never agents: close the original open dispute",
+    )
+    parser.add_argument(
+        "--rationale", metavar="TEXT", help="reason for the human decision"
+    )
+    parser.add_argument(
+        "--evidence", metavar="REF", help="non-sensitive evidence reference"
+    )
+    parser.add_argument(
+        "--answer",
+        metavar="JSON",
+        help="full JSON array of flagged labels, [] if clear",
     )
     args = parser.parse_args(sys.argv[2:])
-    options = (args.resolve, args.source, args.answer)
-    if any(v is not None for v in options) and not all(options):
-        parser.error("use --resolve ID, --source fallback and --answer JSON together")
+    options = [
+        arg.partition("=")[0]
+        for arg in sys.argv[2:]
+        if arg.startswith("--")
+        and arg != "--context"
+        and not arg.startswith("--context=")
+    ]
+    if options and sorted(options) not in (
+        ["--answer", "--resolve", "--source"],
+        ["--adjudicate", "--answer", "--evidence", "--rationale"],
+    ):
+        parser.error("use one complete --resolve or --adjudicate request")
     try:
         result = decide(
             args.project.resolve(strict=True),
             args.file,
             resolve=args.resolve,
             reviewer=args.source,
-            answer=json.loads(args.answer) if args.answer else None,
+            answer=json.loads(args.answer) if args.answer is not None else None,
             context=args.context,
+            adjudicate=args.adjudicate,
+            rationale=args.rationale,
+            reference=args.evidence,
         )
     except ReviewDisagreement as error:
         parser.exit(2, f"decide: {error}\n")

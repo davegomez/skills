@@ -37,12 +37,16 @@ def disposition(log_flag, source, answer):
 
 
 def decide(*args):
+    return cli("decide", *args)
+
+
+def cli(command, *args):
     stdout, stderr = io.StringIO(), io.StringIO()
     with patch.multiple(
-        sys, argv=["review.py", "decide", *args], stdout=stdout, stderr=stderr
+        sys, argv=["review.py", command, *args], stdout=stdout, stderr=stderr
     ):
         try:
-            code = review.decision_cli()
+            code = review.main()
         except SystemExit as error:
             code = error.code
     return code, stdout.getvalue(), stderr.getvalue()
@@ -72,7 +76,17 @@ class ReviewPolicy(unittest.TestCase):
         store = self.fixture.home / ".local/state/rust-architecture"
         state = store / (result["id"] + ".json")
         self.assertEqual(
-            json.loads(state.read_text()), {"flags": flags, "pending": pending}
+            json.loads(state.read_text()),
+            {
+                "flags": flags,
+                "pending": pending,
+                "probabilities": {
+                    LOG: score,
+                    "domain_effect": 1,
+                    "raw_input": 0,
+                    "unowned_task": 1,
+                },
+            },
         )
         return state
 
@@ -109,9 +123,20 @@ class ReviewPolicy(unittest.TestCase):
                     self.assertIn("human operator", err)
                     self.assertIn(LOG, err)
                     (dispute,) = state.parent.glob("dispute-*.json")
+                    expected = json.loads(original)
+                    del expected["probabilities"]
                     self.assertEqual(
                         json.loads(dispute.read_text()),
-                        json.loads(original) | {"id": state.stem, "disputed": [LOG]},
+                        {
+                            "retained": expected["flags"],
+                            "cleared": [],
+                            "dispute": expected
+                            | {
+                                "id": state.stem,
+                                "disputed": [LOG],
+                                "fallback_answer": answer,
+                            },
+                        },
                     )
                     dispute.unlink()
                 else:
@@ -122,7 +147,134 @@ class ReviewPolicy(unittest.TestCase):
                     self.assertEqual(code, 2, out + err)
                     self.assertIn(reason, err)
                     self.assertEqual(state.read_bytes(), original)
+            if step == "fix flags" or (log_flag and step != "report disagreement"):
+                (scope,) = state.parent.glob("dispute-*.json")
+                retained = answer if step == "fix flags" else [LOG]
+                self.assertEqual(
+                    json.loads(scope.read_text()), {"retained": retained, "cleared": []}
+                )
+                scope.unlink()
             state.unlink()
+
+    def test_unsaved_positive_retires_offline_resolution_before_retry(self):
+        self.fixture.prepare_workspace()
+        for command, args in [("decide", []), ("check", ["--semantic"])]:
+            with self.subTest(command=command):
+                os.environ["TYPESAFE_API_KEY"] = ""
+                self.fixture.file.write_text(f"fn main() {{}} // synthetic {command}")
+                code, out, err = decide(*self.target)
+                self.assertEqual(code, 3, err)
+                state = self.fixture.store / (json.loads(out)["id"] + ".json")
+                self.fixture.respond(sensitive_log=0.99)
+                with patch.object(
+                    decisions.semantic, "save", side_effect=OSError("private detail")
+                ):
+                    code, out, err = cli(command, *self.target, *args)
+                self.assertEqual(code, 2, out + err)
+                self.assertIn(LOG, err)
+                self.assertIn("not saved", err)
+                for secret in ["private detail", "test-only", "synthetic", "0.99"]:
+                    self.assertNotIn(secret, out + err)
+                code, out, err = decide(*self.resolution(state, "fallback", []))
+                self.assertEqual(code, 2, out + err)
+                self.assertIn("no matching pending review", err)
+                self.assertEqual(json.loads(decide(*self.target)[1])["answer"], [LOG])
+                self.assertEqual(json.loads(decide(*self.target)[1])["answer"], [LOG])
+        self.assertEqual(self.fixture.network.call_count, 4)
+
+    def test_cli_clear_after_context_removal(self):
+        context = self.fixture.root / "other.rs"
+        context.write_text("fn caller() {}")
+        self.fixture.respond(sensitive_log=0.9)
+        code, out, err = decide(*self.target, "--context", "other.rs")
+        self.assertEqual(code, 3, err)
+        original = json.loads(out)["id"]
+        code, _, err = decide(
+            *self.target,
+            "--context",
+            "other.rs",
+            "--resolve",
+            original,
+            "--source",
+            "fallback",
+            "--answer",
+            "[]",
+        )
+        self.assertEqual(code, 2, err)
+        context.unlink()
+        code, out, err = decide(
+            *self.target,
+            "--adjudicate",
+            original,
+            "--answer",
+            "[]",
+            "--rationale",
+            "Redaction confirmed",
+            "--evidence",
+            "tests/redaction.rs:8",
+        )
+        self.assertEqual(code, 0, err)
+        context.write_text("fn caller() {}")
+        self.assertEqual(
+            decide(*self.target, "--context", "other.rs"), (code, out, err)
+        )
+        self.fixture.network.assert_called_once()
+        # A different context is still eligible, not automatically clear.
+        self.assertEqual(decide(*self.target)[0], 3)
+        self.assertEqual(self.fixture.network.call_count, 2)
+
+    def test_human_only_disposition_cli(self):
+        self.fixture.prepare_workspace()
+        state = self.pending(0.05, False)
+        verdict = self.resolution(state, "fallback", [LOG])
+        self.assertEqual(decide(*verdict)[0], 2)
+        args = ["--adjudicate", state.stem, "--answer", json.dumps([LOG])]
+        note = [
+            "--rationale",
+            "Synthetic rationale",
+            "--evidence",
+            "tests/redaction.rs:8",
+        ]
+        for invalid in [
+            args,
+            note,
+            args + note[:2],
+            args + note[2:],
+            args + note + ["--source", "fallback"],
+            args + note + ["--resolve", state.stem],
+            args + note + ["--answer", "[]"],
+            args + note + ["--adjudicate", state.stem],
+            args + note + ["--rationale", "other"],
+            args + note + ["--context", "../bad.rs"],
+            args + note[:2] + ["--evidence", "--private-token"],
+            args + note[:2] + ["--evidence", "token=private-token"],
+            ["--resolve", state.stem, "--answer", "[]", "--source", "operator"],
+        ]:
+            with self.subTest(invalid=invalid):
+                code, out, err = decide(*self.target, *invalid)
+                self.assertEqual(code, 2, out + err)
+                self.assertNotIn("private-token", out + err)
+                self.assertNotIn("Synthetic rationale", out + err)
+        code, out, err = decide(*self.target, *args, *note)
+        self.assertEqual(code, 1, err)
+        self.assertNotIn("Synthetic rationale", out + err)
+        self.assertEqual(
+            json.loads(out),
+            {"source": "operator", "id": state.stem, "answer": [LOG], "pending": []},
+        )
+        self.assertEqual(decide(*self.target), (code, out, err))
+        self.assertEqual(decide(*self.target, *args, *note)[0], 2)
+        self.assertEqual(decide(*verdict)[0], 2)
+        check = subprocess.run(
+            [decisions.SCRIPTS / "check", *self.target, "--semantic"],
+            capture_output=True,
+            text=True,
+            env=os.environ | {"TYPESAFE_API_KEY": ""},
+        )
+        self.assertEqual(check.returncode, 1, check.stderr)
+        self.assertIn("violation: sensitive_log", check.stdout)
+        self.assertNotIn("Synthetic rationale", check.stdout + check.stderr)
+        self.fixture.network.assert_called_once()
 
     def test_disagreement_then_agreement(self):
         def run(command, *args, code):
