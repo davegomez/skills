@@ -1,0 +1,6 @@
+PASS 4d7f30d5b4122b645c99c11b0de699554ae9873934b8b5ed528ab9947acae167
+Python 3.15.3
+rustc 1.100.1 (20ddd0171 2026-11-25)
+Kani Rust Verifier 0.68.0 (kani-0.68.0) (standalone)
+using rustc 1.100.0-nightly (8925ea358 2026-08-20) (commit 8925ea35 2026-08-20) with LLVM 23.1.0
+CBMC 6.11.0

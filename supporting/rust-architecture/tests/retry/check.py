@@ -16,7 +16,9 @@ assumptions and unwind bound if the rule or trace length changes.
 """
 
 import re
+from hashlib import sha256
 from pathlib import Path
+from platform import python_version
 from subprocess import PIPE, STDOUT, run
 from tempfile import TemporaryDirectory
 
@@ -34,24 +36,29 @@ def check(command, *expect, status=0):
         raise SystemExit(
             f"Unexpected {command} (exit {result.returncode}):\n{result.stdout}"
         )
+    return result.stdout.strip()
 
 
-source = Path(__file__).with_name("retry.rs").read_text()
-fault = source.replace("acknowledged |= bit", "acknowledged = bit")
-short = fault.replace("[u8; 3]", "[u8; 2]")
+checker = Path(__file__).read_bytes()
+source = Path(__file__).with_name("retry.rs").read_bytes()
+fault = source.replace(b"acknowledged |= bit", b"acknowledged = bit")
+short = fault.replace(b"[u8; 3]", b"[u8; 2]")
 if fault == source or short == fault:
     raise SystemExit("Missing mutation or bound change")
 
 with TemporaryDirectory() as directory:
+    rust = check("rustc --version", "rustc")
+    kani = check("kani --version --verbose", "Kani", "rustc", "CBMC")
+    tools = f"Python {python_version()}\n{rust}\n{kani}"
     path = Path(directory, "retry.rs")
     for program in (source, fault):
-        path.write_text(program)
+        path.write_bytes(program)
         check("rustc --edition=2024 --test retry.rs -o tests")
         check("./tests", "immediate_retry ... ok", "distinct_operations ... ok")
     print("Ordinary tests passed for both implementations")
 
     for label, program in (("correct, 3 steps", source), ("last ID, 2 steps", short)):
-        path.write_text(program)
+        path.write_bytes(program)
         check(
             "kani retry.rs",
             "VERIFICATION:- SUCCESSFUL",
@@ -61,7 +68,7 @@ with TemporaryDirectory() as directory:
         print("Verified:", label)
 
     # Neither pass transfers to the last-ID implementation at three steps.
-    path.write_text(fault)
+    path.write_bytes(fault)
     check(
         "kani -Z concrete-playback --concrete-playback inplace retry.rs",
         "** 1 of ",
@@ -82,3 +89,6 @@ with TemporaryDirectory() as directory:
     path.write_text(playback.replace("acknowledged = bit", "acknowledged |= bit"))
     check("kani playback retry.rs", "3 passed; 0 failed")
     print("Replayed:", *ids, "last ID failed; correct passed")
+
+print("PASS", sha256(b"\0".join((source, checker, tools.encode()))).hexdigest())
+print(tools)
