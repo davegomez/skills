@@ -13,7 +13,7 @@ TMP_TEMPLATE=${TMP_TEMPLATE%/}/ios-arch.XXXXXX
 
 # Security and privacy rules: secrets, credentials, personal data in logs, trust-boundary input,
 # transport security, privacy manifests, and Data Protection. A deviation marker never suppresses
-# them, and only a fallback subagent, never the orchestrator, clears a decision among them.
+# them, and only an independent fallback clears an undecided label. Disputes need a human.
 PROTECTED_RULES='secret-value xcconfig-secret plist-secret userdefaults-secret keychain-accessible-always print-log http-url ats-arbitrary-loads privacy-manifest-missing privacy-reason-missing check-personal-data-in-log check-trust-boundary-input deviation-unknown-threshold'
 
 # Exit 0 when rule or decision id $1 is a security or privacy rule.
@@ -58,7 +58,9 @@ change_set() {
 pending_line() {
   printf '%s\n' "$2" | jq -r --arg f "$1" --arg s "$3" '
     if .reason == "disagreement" then
-      "pending: \($f): \(.decision): reason=disagreement; next: report the disagreement to the human operator"
+      "pending: \($f): \(.decision): reason=disagreement"
+      + (if .dispute_id then " dispute_id=\(.dispute_id)" else "" end)
+      + "; next: report the disagreement to the human operator"
     else "pending: \($f): \(.decision): escalate=\(.escalate)"
     + (if .fallback_tier then " tier=\(.fallback_tier)" else "" end)
     + (if .reason then " reason=\(.reason)" else "" end)

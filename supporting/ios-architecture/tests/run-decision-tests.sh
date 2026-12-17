@@ -110,7 +110,8 @@ profile "$work/unsaved" false
 printf 'let logger = Logger()\nlogger.info("age")\n' >"$work/unsaved/log.swift"
 out=$(XDG_STATE_HOME=/dev/null "$S/check" "$work/unsaved" log.swift 2>&1)
 expect "check: unwritable state blocks an offline decision" "$?:$(printf '%s\n' "$out" | tail -1)" "2:check: 0 violations, 1 pending decisions"
-has "check: state error names the remedy" "$out" 'writable XDG_STATE_HOME'
+has "check: state error names the remedy" "$out" 'repair access to the same state directory'
+has "check: state error warns against losing evidence" "$out" 'do not switch XDG_STATE_HOME to an empty directory'
 has "check: failed decision has a next step" "$out" 'pending: log.swift: check-personal-data-in-log: reason=decide_failed; next: fix the reported error and rerun scripts/check'
 hasnt "check: no resolution for unsaved evidence" "$out" '--resolve'
 profile "$work/unsaved" true
@@ -118,7 +119,9 @@ reset_stub
 out=$(XDG_STATE_HOME=/dev/null TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/check" "$work/unsaved" log.swift 2>&1)
 expect "check: obviously unwritable state prevents a paid call" "$?:$(called)" 2:no
 
-# Fail the atomic rename after the stub has returned a flag.
+# Fail the atomic rename after a retry returns a flag. The old offline review must not survive.
+out=$("$S/decide" check-personal-data-in-log "$work/unsaved/log.swift")
+expect "decide: an offline review is pending before the failed save" "$?:$(printf '%s' "$out" | jq -r .reason)" 3:no_api_key
 mkdir "$work/fail-save"
 printf '#!/bin/sh\ncase $2 in */ios-architecture/*.json) exit 1 ;; esac\nexec /bin/mv "$@"\n' >"$work/fail-save/mv"
 chmod +x "$work/fail-save/mv"
@@ -136,6 +139,15 @@ expect "decide: failed save cannot authorize a resolution" "$?" 2
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/check" "$work/unsaved" log.swift)
 expect "check: repaired state permits normal escalation" "$?" 1
 has "check: saved pending evidence permits review" "$out" 'escalate=fallback'
+
+reset_stub
+err=$(PATH=$work/fail-save:$PATH TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/decide" --resolve check-personal-data-in-log "$work/unsaved/log.swift" --answer '[]' --source fallback 2>&1)
+expect "resolve: an unsaved disagreement blocks without a call" "$?:$(called)" 2:no
+has "resolve: unsaved disagreement still needs a human" "$err" 'report the disagreement to the human operator'
+has "resolve: repair the original state after a failed dispute save" "$err" 'repair access to the same state directory'
+has "resolve: no fresh state after a failed dispute save" "$err" 'do not switch XDG_STATE_HOME to an empty directory'
+out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/check" "$work/unsaved" log.swift)
+expect "check: the original flag survives a failed dispute save" "$?:$(called):$(printf '%s\n' "$out" | tail -1)" '1:no:check: 1 violations, 1 pending decisions'
 
 # ---------- deviation markers ----------
 cp -R "$fx/project-deviation" "$work/dev"
@@ -365,6 +377,62 @@ out=$(HOME=$work/private "$S/check" "$work/other" log.swift 2>/dev/null)
 expect "check: invalid evidence also leaves a decision open" "$?:$(printf '%s\n' "$out" | tail -1)" "2:check: 0 violations, 1 pending decisions"
 hasnt "check: invalid evidence cannot be resolved" "$out" '--resolve'
 
+# A teammate resolved the same request offline before sharing the project record.
+out=$(TYPESAFE_API_KEY=test-key-123 STUB_EXIT=28 "$S/decide" "$log" "$work/copy/log.swift")
+expect "resolve: timeout offers a fallback" "$?:$(printf '%s' "$out" | jq -r .reason)" 3:network
+reset_stub
+out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" --resolve "$log" "$work/copy/log.swift" --answer '[]' --source fallback)
+expect "resolve: restored access does not recheck an offline review" "$?:$(called):$(lines "$work/copy/$store")" 0:no:1
+out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" "$log" "$work/copy/log.swift")
+expect "decide: restored access does not reopen a recorded review" "$?:$(called):$(printf '%s' "$out" | jq -r .source)" 0:no:fallback
+
+# The teammate flags a different label. Replay both findings without rewriting Jev's evidence.
+out=$("$S/decide" "$log" "$work/other/log.swift")
+out=$("$S/decide" --resolve "$log" "$work/other/log.swift" --answer '["public_value_sensitive"]' --source fallback)
+expect "resolve: teammate records an offline positive" "$?" 0
+both='["number_sensitive","public_value_sensitive"]'
+for scenario in preserve oppose prior; do
+  project=$work/import-$scenario
+  mkdir -p "$project/.ios-architecture"
+  profile "$project" true
+  cp "$work/other/log.swift" "$project/log.swift"
+  out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" "$log" "$project/log.swift")
+  reset_stub
+  if [ "$scenario" = prior ]; then
+    err=$("$S/decide" --resolve "$log" "$project/log.swift" --answer '[]' --source fallback 2>&1)
+    prior=$(jq -r .dispute_id "$project/$store")
+  fi
+  cp "$work/other/$store" "$project/$store"
+  if [ "$scenario" = preserve ]; then
+    out=$("$S/decide" "$log" "$project/log.swift")
+    expect "decide: both flags with the original review" "$?:$(printf '%s' "$out" | jq -c '[.answer,.escalate,has("request")]')" "3:[$both,\"fallback\",true]"
+    out=$("$S/check" "$project" log.swift)
+    expect "check: both flags block while pending" "$?:$(called):$(printf '%s' "$out" | tail -1)" '1:no:check: 2 violations, 1 pending decisions'
+    has "check: credit the imported flag" "$out" 'change privacy: .public to privacy: .private. Recorded fallback answer.'
+    has "check: credit the local flag" "$out" 'remove it from the log. Jev p=0.99.'
+    for answer in '["number_sensitive"]' '[]'; do
+      err=$("$S/decide" --resolve "$log" "$project/log.swift" --answer "$answer" --source fallback 2>&1)
+      expect "resolve: cannot drop imported positive ($answer)" "$?:$(cmp -s "$project/$store" "$work/other/$store"; echo $?)" 2:0
+      has "resolve: report the conflict" "$err" 'human operator'
+    done
+    out=$("$S/decide" --resolve "$log" "$project/log.swift" --answer "$both" --source fallback)
+    expect "resolve: accept both flags" "$?:$(jq -c .answer "$project/$store")" "0:$both"
+    cp "$work/other/$store" "$project/$store"
+    out=$("$S/decide" "$log" "$project/log.swift")
+    expect "decide: both flags after the review is consumed" "$?:$(printf '%s' "$out" | jq -c .answer)" "0:$both"
+    continue
+  fi
+  if [ "$scenario" = oppose ]; then
+    err=$("$S/decide" --resolve "$log" "$project/log.swift" --answer '["public_value_sensitive"]' --source fallback 2>&1)
+    prior=$(jq -r .dispute_id "$project/$store")
+    expect "resolve: dispute preserves separate findings" "$(jq -c '[.jev_answer,.fallback_answer]' "$project/$store")" '[["number_sensitive"],["public_value_sensitive"]]'
+  fi
+  out=$("$S/check" "$project" log.swift)
+  has "check: report both findings during dispute ($scenario)" "$out" 'check: 2 violations, 1 pending decisions'
+  err=$("$S/decide" --adjudicate "$prior" "$log" "$project/log.swift" --answer '[]' --rationale reason --evidence PR-45 2>&1)
+  expect "adjudicate: imported finding survives ($scenario)" "$?:$(called)" 2:no
+done
+
 # Each fallback must see the original pending decision even if Jev would now fail or change its mind.
 for response in network band agree; do
   project=$work/$response
@@ -379,10 +447,17 @@ for response in network band agree; do
   err=$("$S/decide" --resolve "$log" "$project/log.swift" --answer '["number_sensitive"]' --source orchestrator 2>&1)
   expect "resolve: orchestrator cannot implicitly clear the other label ($response)" "$?" 2
   if [ "$response" = agree ]; then
+    mkdir "$project/.ios-architecture"
+    jq -c '.answer = ["number_sensitive"]' "$work/copy/$store" >"$project/$store"
+    err=$("$S/decide" --resolve "$log" "$project/log.swift" --answer '[]' --source fallback 2>&1)
+    expect "resolve: a teammate's preserving record is final" "$?:$err" "2:decision $log is not pending: nothing to resolve"
+    cp "$work/copy/$store" "$project/$store"
+    out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/decide" "$log" "$project/log.swift")
+    expect "decide: a teammate's clear cannot suppress a local pending flag" "$?:$(called):$out" "3:no:$original"
     err=$("$S/decide" --resolve "$log" "$project/log.swift" --answer '["invalid"]' --source fallback 2>&1)
     expect "resolve: an invalid label is not a disagreement" "$?" 2
     out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/decide" --resolve "$log" "$project/log.swift" --answer '["number_sensitive"]' --source fallback)
-    expect "resolve: matching fallback can record without reclassification" "$?:$(called):$(lines "$project/$store")" 0:no:1
+    expect "resolve: matching fallback replaces only the conflicting answer" "$?:$(called):$(lines "$project/$store"):$(jq -c .answer "$project/$store")" '0:no:1:["number_sensitive"]'
     out=$("$S/check" "$project" log.swift)
     expect "check: recorded agreement still blocks" "$?" 1
     has "check: retained flag credited to fallback" "$out" 'Recorded fallback answer.'
@@ -394,18 +469,180 @@ for response in network band agree; do
     continue
   fi
   stub_exit=0
-  [ "$response" = network ] && stub_exit=1
+  if [ "$response" = network ]; then
+    stub_exit=1
+    mkdir "$project/.ios-architecture"
+    cp "$work/copy/$store" "$project/$store"  # Earlier clear cannot outlive this dispute.
+  fi
   err=$(TYPESAFE_API_KEY=test-key-123 STUB_EXIT=$stub_exit STUB_BODY=$fx/responses/band "$S/decide" --resolve "$log" "$project/log.swift" --answer '[]' --source fallback 2>&1)
-  expect "resolve: a fallback cannot drop a flag ($response)" "$?:$(called):$(lines "$project/$store")" 2:no:0
+  expect "resolve: a fallback cannot drop a flag ($response)" "$?:$(called):$(lines "$project/$store")" 2:no:1
+  has "resolve: name the dispute ($response)" "$err" "dispute_id=$(jq -r .dispute_id "$project/$store")"
   has "resolve: disagreement needs a human ($response)" "$err" 'report the disagreement to the human operator'
   err=$("$S/decide" --resolve "$log" "$project/log.swift" --answer '["number_sensitive"]' --source fallback 2>&1)
-  expect "resolve: retry until agreement is blocked ($response)" "$?:$(lines "$project/$store")" 2:0
+  expect "resolve: retry until agreement is blocked ($response)" "$?:$(lines "$project/$store")" 2:1
   out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/check" "$project" log.swift)
   expect "check: disagreement keeps original finding ($response)" "$?:$(called)" 1:no
   has "check: original Jev probability ($response)" "$out" 'Jev p=0.99.'
   has "check: disagreement replaces retry directions ($response)" "$out" 'next: report the disagreement to the human operator'
   hasnt "check: no further reviews ($response)" "$out" '--resolve'
 done
+
+# The same dispute travels to another checkout. A normal answer cannot settle it.
+project=$work/network
+portable=$work/portable
+cp -R "$project" "$portable"
+review=$portable/$store
+dispute=$(jq -r .dispute_id "$review" 2>/dev/null)
+expect "resolve: stable dispute ID across projects" "${#dispute}:$(jq -r .dispute_id "$work/band/$store" 2>/dev/null)" "64:$dispute"
+expect "resolve: store the opposed answers and scores" "$(jq -c '[.input,.source,.jev_answer,.fallback_answer,.probabilities.number_sensitive,.model]' "$review" 2>/dev/null)" '["log.swift","dispute",["number_sensitive"],[],0.99,"jev-1.14.0"]'
+# A failed lookup is not a missing review, even when a parent hides the state directory.
+blocked=$work/blocked
+state_home=$work/locked/state
+cp -R "$project" "$blocked"
+rm "$blocked/$store"
+out=$(XDG_STATE_HOME=$state_home TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" "$log" "$blocked/log.swift")
+cp "$work/copy/$store" "$blocked/$store"
+for dir in "$portable/.ios-architecture" "$state_home/ios-architecture" "$work/locked"; do
+  reset_stub
+  chmod 600 "$dir"
+  if [ ! -x "$dir" ]; then
+    if [ "$dir" = "$portable/.ios-architecture" ]; then
+      target=$portable; remedy='repair the project store'
+    else
+      target=$blocked; remedy='repair access to the same state directory'
+    fi
+    err=$(XDG_STATE_HOME=$state_home TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/decide" "$log" "$target/log.swift" 2>&1)
+    expect "decide: inaccessible $dir blocks replay and a new call" "$?:$(called)" 2:no
+    has "decide: explain the inaccessible store" "$err" "$remedy"
+  fi
+  chmod 700 "$dir"
+done
+chmod 555 "$blocked/.ios-architecture" "$state_home/ios-architecture"
+out=$(XDG_STATE_HOME=$state_home "$S/decide" "$log" "$blocked/log.swift")
+expect "decide: read-only stores retain the local finding" "$?:$(printf '%s' "$out" | jq -c .answer)" '3:["number_sensitive"]'
+chmod 700 "$blocked/.ios-architecture" "$state_home/ios-architecture"
+reset_stub
+out=$(HOME=$work/fresh TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/decide" "$log" "$portable/log.swift")
+expect "decide: checkout replays the open dispute without a request" "$?:$(called):$(printf '%s' "$out" | jq -r '[.reason,.dispute_id,has("request"),has("escalate")]|join(":")')" "3:no:disagreement:$dispute:false:false"
+profile "$portable" false
+out=$(HOME=$work/fresh "$S/check" "$portable" log.swift)
+expect "check: portable dispute still fails offline" "$?" 1
+has "check: identify the dispute" "$out" "dispute_id=$dispute"
+err=$(HOME=$work/fresh "$S/decide" --resolve "$log" "$portable/log.swift" --answer '[]' --source operator 2>&1)
+expect "resolve: operator is not a regular source" "$?" 2
+err=$(HOME=$work/fresh "$S/decide" --resolve "$log" "$portable/log.swift" --answer '["number_sensitive"]' --source fallback 2>&1)
+expect "resolve: no fresh fallback on another checkout" "$?" 2
+
+adjudicate() { # project dispute-id answer rationale evidence
+  HOME=$work/fresh TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/decide" --adjudicate "$2" "$log" "$1/log.swift" --answer "$3" --rationale "$4" --evidence "$5" 2>&1
+}
+reject_disposition() {
+  err=$(adjudicate "$@")
+  expect "adjudicate: reject $6" "$?" 2
+  hasnt "adjudicate: no metadata in error" "$err" 'private-note'
+}
+err=$("$S/decide" --adjudicate "$dispute" "$log" "$portable/log.swift" --answer '[]' --rationale reason 2>&1)
+expect "adjudicate: evidence is mandatory" "$?" 2
+reject_disposition "$portable" bad '[]' reason PR-42 'wrong ID'
+reject_disposition "$work/copy" "$dispute" '[]' reason PR-42 'regular resolution'
+reject_disposition "$portable" "$dispute" '["bogus"]' reason PR-42 'unknown flag'
+reject_disposition "$portable" "$dispute" '[] []' reason PR-42 'multiple answers'
+reject_disposition "$portable" "$dispute" '[]' ' ' PR-42 'blank rationale'
+reject_disposition "$portable" "$dispute" '[]' reason '' 'blank evidence'
+for field in "$(printf 'private-note\nx')" "$(printf 'private-note\tx')" "$(printf 'private-note%0500d' 1)" /private/private-note 'private-note test-key-123'; do
+  reject_disposition "$portable" "$dispute" '[]' "$field" PR-42 'unsafe rationale'
+  reject_disposition "$portable" "$dispute" '[]' reason "$field" 'unsafe evidence'
+done
+printf 'logger.info("changed")\n' >>"$portable/log.swift"
+reject_disposition "$portable" "$dispute" '[]' reason PR-42 'changed request'
+cp "$project/log.swift" "$portable/log.swift"
+printf '\n' >>"$work/skill/decisions/$log.json"
+err=$("$work/skill/scripts/decide" --adjudicate "$dispute" "$log" "$portable/log.swift" --answer '[]' --rationale reason --evidence PR-42 2>&1)
+expect "adjudicate: changed definition cannot inherit the dispute" "$?" 2
+cp "$S/../decisions/$log.json" "$work/skill/decisions/$log.json"
+expect "adjudicate: invalid attempts leave the dispute untouched" "$(cmp -s "$review" "$project/$store"; echo $?)" 0
+printf '#!/bin/sh\ncase $2 in */resolutions.jsonl) exit 1 ;; esac\nexec /bin/mv "$@"\n' >"$work/fail-save/mv"
+out=$(PATH=$work/fail-save:$PATH adjudicate "$portable" "$dispute" '[]' 'Verified synthetic counter' PR-42)
+expect "adjudicate: failed rename keeps the dispute open" "$?:$(jq -r .source "$review")" 2:dispute
+has "adjudicate: report the project store error" "$out" 'resolutions.jsonl'
+out=$(adjudicate "$portable" "$dispute" '[]' 'Verified synthetic counter' PR-42)
+expect "adjudicate: explicitly clear a disputed flag offline" "$?:$(called)" 0:no
+hasnt "adjudicate: no rationale in result" "$out" 'Verified synthetic counter'
+expect "adjudicate: portable disposition retains the dispute" "$(jq -c '[.source,.answer,.jev_answer,.fallback_answer,.rationale,.evidence,.probabilities.number_sensitive]' "$review" 2>/dev/null)" '["operator",[],["number_sensitive"],[],"Verified synthetic counter","PR-42",0.99]'
+for text in "$work" 'patient.age' 'request' 'test-key-123'; do
+  hasnt "adjudicate: no $text in store" "$(cat "$review" 2>/dev/null)" "$text"
+done
+reject_disposition "$portable" "$dispute" '["number_sensitive"]' reason PR-43 'second disposition'
+out=$(HOME=$work/another TYPESAFE_API_KEY=counter "$S/check" "$portable" log.swift)
+expect "check: offline checkout replays the disposition" "$?:$(called)" 0:no
+cp "$review" "$project/$store"
+for home in "$HOME" "$work/another"; do
+  out=$(HOME=$home TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/check" "$project" log.swift)
+  expect "check: closure wins over matching local dispute or no history" "$?:$(called)" 0:no
+  has "check: credit operator" "$out" "resolved: log.swift: $log: source operator"
+  hasnt "check: keep metadata out of diagnostics" "$out" 'PR-42'
+done
+for damage in 'del(.rationale)' '.evidence=" "' '.dispute_id="bad"' '.jev_answer=[]' 'del(.fallback_answer)' '.answer=["bogus"]' '.probabilities.number_sensitive=0.1' '.request="private-note"'; do
+  jq -c "$damage" "$review" >"$project/$store"
+  out=$(HOME=$work/empty TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/decide" "$log" "$project/log.swift" 2>&1)
+  expect "decide: malformed disposition blocks ($damage)" "$?:$(called)" 2:no
+done
+cp "$review" "$project/$store"
+
+# Hiding the project record cannot make an observed dispute eligible for another fallback.
+rm "$portable/$store"
+out=$(HOME=$work/fresh "$S/decide" "$log" "$portable/log.swift")
+expect "decide: local dispute survives missing project record" "$?:$(printf '%s' "$out" | jq -r .dispute_id)" "3:$dispute"
+evidence=$(find "$work/fresh" -name '*.json' -type f)
+jq 'del(.dispute_id,.fallback_answer)' "$evidence" >"$work/legacy.json"
+cp "$work/legacy.json" "$evidence"
+reject_disposition "$portable" "$dispute" '[]' reason PR-42 'legacy dispute without opposing labels'
+out=$(HOME=$work/fresh "$S/decide" "$log" "$portable/log.swift")
+expect "decide: legacy local dispute stays blocked" "$?:$(printf '%s' "$out" | jq -r .reason)" '3:disagreement'
+cp "$project/$store" "$review"
+out=$(HOME=$work/fresh "$S/decide" "$log" "$portable/log.swift" 2>&1)
+expect "decide: no inferred match for legacy dispute" "$?" 2
+out=$(adjudicate "$work/band" "$dispute" '["number_sensitive"]' 'Confirmed personal data' PR-55)
+expect "adjudicate: uphold the finding" "$?" 0
+out=$(HOME=$work/new "$S/check" "$work/band" log.swift)
+expect "check: upheld finding still fails" "$?" 1
+has "check: name the human disposition" "$out" 'Recorded operator answer.'
+
+# A dispute can include a different positive from the fallback. Keep it in the final answer.
+project=$work/opposed
+mkdir "$project"
+profile "$project" true
+cp "$portable/log.swift" "$project/log.swift"
+out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" "$log" "$project/log.swift")
+reset_stub
+ln -s "$portable/.ios-architecture" "$project/.ios-architecture"
+err=$("$S/decide" --resolve "$log" "$project/log.swift" --answer '["public_value_sensitive"]' --source fallback 2>&1)
+expect "resolve: unsafe project write blocked" "$?" 2
+has "resolve: report project write failure" "$err" 'resolutions.jsonl'
+rm "$project/.ios-architecture"
+out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/decide" "$log" "$project/log.swift")
+other=$(printf '%s' "$out" | jq -r .dispute_id)
+expect "decide: keep the local dispute after failed project write" "${#other}:$(printf '%s' "$out" | jq -r .reason):$(called)" "64:disagreement:no"
+[ "$other" != "$dispute" ] && ok || bad 'decide: different opposing flags change the ID'
+for final in '[]' '["public_value_sensitive"]'; do
+  out=$("$S/decide" --adjudicate "$other" "$log" "$project/log.swift" --answer "$final" --rationale 'Checked both labels' --evidence PR-44 2>&1)
+  rc=$?
+  if [ "$final" = '[]' ]; then expect "adjudicate: keep fallback positive" "$rc" 2
+  else expect "adjudicate: human can settle after store repair" "$rc:$(called)" 0:no; fi
+done
+
+cp "$review" "$project/$store"
+out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/decide" "$log" "$project/log.swift" 2>&1)
+expect "decide: different local dispute blocks a shared closure" "$?:$(called)" 2:no
+has "decide: report the conflict" "$out" 'human operator'
+rm "$project/$store"
+jq '.answers.public_value_sensitive.noul=0.95 | .answers.number_sensitive.noul=0.27' "$fx/responses/flag/number_sensitive.json" >"$mixed/number_sensitive.json"
+out=$(HOME=$work/independent TYPESAFE_API_KEY=test-key-123 STUB_BODY=$mixed "$S/decide" "$log" "$project/log.swift")
+expect "decide: a different local flag" "$(printf '%s' "$out" | jq -c .answer)" '["public_value_sensitive"]'
+cp "$review" "$project/$store"
+reset_stub
+out=$(HOME=$work/independent TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/decide" "$log" "$project/log.swift" 2>&1)
+expect "decide: shared closure cannot erase an unrelated Jev flag" "$?:$(called)" 2:no
 
 # A different input or decision definition needs a fresh assessment before a review can be recorded.
 project=$work/agree
@@ -450,9 +687,8 @@ reset_stub
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/check" "$work/existing" "$view")
 expect "profile: check calls Jev with an existing-app profile" "$?:$(called):$(printf '%s\n' "$out" | tail -1)" "0:yes:check: 0 violations, 0 pending decisions"
 reset_stub
-out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" check-business-rules-in-view "$work/existing/$view")
+out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/decide" check-business-rules-in-view "$work/existing/$view")
 expect "profile: decide calls Jev with an existing-app profile" "$?:$(called):$(printf '%s\n' "$out" | jq -r .source)" "0:yes:jev"
-printf '// edit\n' >>"$work/existing/$view"
 printf '{"code_may_leave_machine": false}\n' >"$work/existing/ios-architecture.json"
 reset_stub
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/check" "$work/existing" "$view")
@@ -466,12 +702,12 @@ expect "profile: the resolution store is in the folder of an existing-app profil
 
 # ---------- migration-sort ----------
 mkdir "$work/legacy"
+profile "$work/legacy" false
 cp "$fx/calibration/layer/"*.swift "$work/legacy/"
 out=$("$S/migration-sort" "$work/legacy")
 expect "migration-sort: exit 3 with 1 pending file" "$?" 3
 expect "migration-sort: grep pass" "$(printf '%s\n' "$out" | grep -v '^pending' | paste -sd' ' -)" "APIClient.swift: service (script) AppDelegate.swift: shell (script) CartTotalsTests.swift: test (script) Colors.generated.swift: none (script) Money.swift: domain (script) OrdersViewController.swift: feature (script)"
 has "migration-sort: ambiguous file goes to decide" "$out" "pending: CheckoutViewController.swift: migration-layer: escalate=fallback tier=small reason=code_may_not_leave_machine; next: run scripts/decide migration-layer CheckoutViewController.swift, give only its request object to a subagent of tier small, record that answer with scripts/decide --resolve migration-layer CheckoutViewController.swift --answer <json> --source fallback, then run scripts/migration-sort again"
-printf '// edit\n' >>"$work/legacy/CheckoutViewController.swift"
 profile "$work/legacy" true
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/choice "$S/migration-sort" "$work/legacy" CheckoutViewController.swift)
 expect "migration-sort: Jev sorts the ambiguous file and names the model" "$?:$out" "0:CheckoutViewController.swift: feature (jev)
@@ -482,12 +718,13 @@ d=$work/dp
 mkdir "$d"
 profile "$d" true
 cp "$fx/project-good/$view" "$d/view.swift"
+cp "$d/view.swift" "$d/flagged.swift"
 cp "$fx/calibration/log/age-number.swift" "$d/log.swift"
 cp "$fx/calibration/layer/CheckoutViewController.swift" "$d/layer.swift"
 printf 'struct Plain {}\n' >"$d/plain.swift"
 
 reset_stub
-out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" check-business-rules-in-view "$d/view.swift")
+out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" check-business-rules-in-view "$d/flagged.swift")
 expect "decide: decided exits 0" "$?" 0
 expect "decide: decided result" "$(printf '%s\n' "$out" | jq -c '[.decision, .source, .model, .answer, .probabilities, has("escalate")]')" '["check-business-rules-in-view","jev","jev-1.14.0",["business_rule_in_ui"],{"business_rule_in_ui":0.98},false]'
 expect "decide: key is not in curl argv" "$(grep -c test-key-123 "$STUB_LOG.argv")" 0
@@ -500,6 +737,9 @@ out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/band "$S/decide" che
 expect "decide: a security decision below threshold exits 3" "$?" 3
 expect "decide: a security decision below threshold escalates to a medium fallback" "$(printf '%s\n' "$out" | jq -c '[.source, .escalate, .fallback_tier, .reason, .answer, (.request.questions | keys)]')" '["jev","fallback","medium","below_threshold",[],["number_sensitive","public_value_sensitive"]]'
 
+reset_stub
+out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/decide" "$log" "$d/log.swift")
+expect "decide: an undecided Jev score without flags is not retried" "$?:$(called):$(printf '%s' "$out" | jq -r .reason)" 3:no:below_threshold
 cp "$d/log.swift" "$d/clear.swift"
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/decide" check-personal-data-in-log "$d/clear.swift")
 expect "decide: log check clears at a low score" "$?:$(printf '%s\n' "$out" | jq -c .answer)" "0:[]"
@@ -581,33 +821,31 @@ expect "decide: no key result" "$(printf '%s\n' "$out" | jq -c '[.escalate, .fal
 expect "decide: escalation carries the exact question and input" "$(printf '%s\n' "$out" | jq -c '[.request.state.file.path, (.request.state.file.content | test("patient.age")), (.request.questions.number_sensitive.instructions | length > 0), (.request.thresholds | keys)]')" '["log.swift",true,true,["number_sensitive","public_value_sensitive"]]'
 
 reset_stub
-out=$(STUB_KEYCHAIN=kc-key-456 STUB_BODY=$fx/responses/clear "$S/decide" check-personal-data-in-log "$d/clear.swift")
-expect "decide: key from the Keychain" "$?:$(cat "$STUB_LOG.stdin")" '0:header = "Authorization: Bearer kc-key-456"'
+out=$(STUB_KEYCHAIN=kc-key-456 STUB_BODY=$fx/responses/clear "$S/decide" check-personal-data-in-log "$d/log.swift")
+expect "decide: retry the same input with a key from the Keychain" "$?:$(cat "$STUB_LOG.stdin" 2>/dev/null)" '0:header = "Authorization: Bearer kc-key-456"'
 
 reset_stub
-printf '// edit\n' >>"$d/view.swift"
+err=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" --resolve "$log" "$d/log.swift" --answer '[]' --source fallback 2>&1)
+expect "resolve: a Jev clear retires the offline review" "$?:$(called):$(lines "$d/$store"):$err" "2:no:0:decision $log is not pending: nothing to resolve"
+
+reset_stub
 out=$(TYPESAFE_API_KEY='bad key"' "$S/decide" check-business-rules-in-view "$d/view.swift")
 expect "decide: invalid key exits 3 without a call" "$?:$(called):$(printf '%s\n' "$out" | jq -r .reason)" "3:no:invalid_api_key"
 
-printf '// edit\n' >>"$d/view.swift"
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag STUB_CODE=500 "$S/decide" check-business-rules-in-view "$d/view.swift")
 expect "decide: HTTP error escalates to fallback" "$?:$(printf '%s\n' "$out" | jq -r '[.escalate, .fallback_tier, .reason] | join(" ")')" "3:fallback small http_500"
 
-printf '// edit\n' >>"$d/view.swift"
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag STUB_EXIT=28 "$S/decide" check-business-rules-in-view "$d/view.swift")
 expect "decide: network error or timeout escalates to fallback" "$?:$(printf '%s\n' "$out" | jq -r .reason)" "3:network"
 
-printf '// edit\n' >>"$d/view.swift"
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/bad "$S/decide" check-business-rules-in-view "$d/view.swift")
 expect "decide: malformed answer escalates to fallback" "$?:$(printf '%s\n' "$out" | jq -r .reason)" "3:bad_response"
 
 profile "$d" false
 reset_stub
-printf '// edit\n' >>"$d/view.swift"
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" check-business-rules-in-view "$d/view.swift")
 expect "decide: code_may_leave_machine false exits 3 without a call" "$?:$(called):$(printf '%s\n' "$out" | jq -r .reason)" "3:no:code_may_not_leave_machine"
 rm "$d/ios-architecture.json"
-printf '// no profile\n' >>"$d/view.swift"
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" check-business-rules-in-view "$d/view.swift")
 expect "decide: missing profile exits 3 without a call" "$?:$(called):$(printf '%s\n' "$out" | jq -r .reason)" "3:no:code_may_not_leave_machine"
 profile "$d" true
@@ -693,7 +931,6 @@ expect "guard: check uses a mktemp template" "$?:$out" "0:check: 0 violations, 0
 out=$(PATH=$gpath TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/route "$S/route" "$work/goodjev" Helper.swift 2>&1)
 expect "guard: route uses a mktemp template" "$?" 0
 hasnt "guard: route output" "$out" "mktemp without a template"
-printf '// guard\n' >>"$d/view.swift"
 out=$(PATH=$gpath TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/decide" check-business-rules-in-view "$d/view.swift" 2>&1)
 expect "guard: decide uses a mktemp template" "$?:$(printf '%s\n' "$out" | jq -r .source 2>/dev/null)" "0:jev"
 out=$(PATH=$gpath "$S/migration-sort" "$work/legacy" Money.swift 2>&1)
