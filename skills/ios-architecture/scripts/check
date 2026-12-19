@@ -72,7 +72,8 @@ dependency-branch~manifest~project-setup~(branch|revision):[[:space:]]*"~~A pack
 swift5-mode~build~project-setup~swiftLanguageModes?:.*\.v[45]|swiftLanguageVersions:.*\.v[45]|SWIFT_VERSION[[:space:]]*=[[:space:]]*[45]|swift-tools-version:[[:space:]]*[1-5]\.~~A target uses Swift 5 or earlier. Set Swift 6 language mode.'
 
 # Rules with their own code: id~reference~message
-OTHER_RULES='package-concurrency-features~concurrency~A package target does not enable NonisolatedNonsendingByDefault and InferIsolatedConformances.
+OTHER_RULES='xcode-project-format~project-setup~The Xcode project has no supported, nonempty project file. Use project.pbxproj or a valid project.xcproj with targets.
+package-concurrency-features~concurrency~A package target does not enable NonisolatedNonsendingByDefault and InferIsolatedConformances.
 feature-default-isolation~concurrency~A UI target (XFeature, DesignSystem) has no .defaultIsolation(MainActor.self).
 domain-default-isolation~concurrency~A domain, core, or service target sets MainActor default isolation.
 feature-depends-on-feature~architecture~A feature package depends on another feature package.
@@ -158,6 +159,43 @@ else
   esac
 fi
 
+# Explicit paths and Git changes still check vendored code, but never this skill's template.
+grep -vE "$SKILL_ERE" "$tmp/files" >"$tmp/included"
+mv "$tmp/included" "$tmp/files"
+grep -vE "$SKILL_ERE" "$tmp/changed" >"$tmp/included"
+mv "$tmp/included" "$tmp/changed"
+
+# Normalize JSONC settings once; never interpret comments as settings or execute project code.
+grep -E '\.xcproj$' "$tmp/files" | while IFS= read -r f; do
+  if awk -f "$here/lib/project-jsonc.awk" "$f" >"$tmp/project-clean.json" &&
+    jq -se '
+      length == 1 and (.[0] |
+      type == "object" and (.targets | type) == "array" and (.targets | length) > 0
+      and all(.targets[]; type == "object")
+      and all(.. | objects | select(has("build-settings")); .["build-settings"] |
+        type == "object" and all(.[]; type == "string" or (type == "array" and all(.[]; type == "string")))))
+      ' "$tmp/project-clean.json" >/dev/null 2>&1; then
+    # Project defaults and app configurations count; test-target-only settings do not.
+    jq -r '
+      (.targets | map(select(.["product-type"] == "application" or .["product-type"] == "com.apple.product-type.application"))) as $apps
+      | ((del(.targets) | .. | objects | .["build-settings"]? // empty),
+         ((if $apps == [] then .targets else $apps end)[] | .. | objects | .["build-settings"]? // empty))
+      | to_entries[] | .key as $k | (.value | if type == "array" then .[] else . end) as $v
+      | if $k == "SWIFT_DEFAULT_ACTOR_ISOLATION" and $v == "MainActor" then "SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;"
+        elif $k == "SWIFT_APPROACHABLE_CONCURRENCY" and $v == "YES" then "SWIFT_APPROACHABLE_CONCURRENCY = YES;"
+        elif $k == "ITSAppUsesNonExemptEncryption" or $k == "INFOPLIST_KEY_ITSAppUsesNonExemptEncryption" then "ITSAppUsesNonExemptEncryption;"
+        else empty end' "$tmp/project-clean.json" >>"$tmp/json-settings"
+    # Streaming locations point at each actual value, including array elements, on its source line.
+    jq --stream -r 'select(length == 2) | .[0] as $p
+      | select($p[-2:] == ["build-settings","SWIFT_VERSION"] or $p[-3:-1] == ["build-settings","SWIFT_VERSION"])
+      | select(.[1] | type == "string" and test("^[45]([.]|$)")) | input_line_number' "$tmp/project-clean.json" |
+      sort -un | while IFS= read -r n; do printf '%s:%s\n' "$f" "$n" >>"$tmp/swift5-json"; done
+    jq -e '.packages[]? | select(.kind? == "remote" and (.repository? | type) == "string")' "$tmp/project-clean.json" >/dev/null && printf '%s:1\n' "$f" >>"$tmp/remote-json"
+  else
+    printf '%s\n' "$f" >>"$tmp/invalid-projects"
+  fi
+done
+
 # Only the fixed, data-free UniFFI diagnostic and known handle wrappers are generator concerns.
 # Keep scanning the entire file for other logging, secrets and concurrency escapes.
 uniffi_glue() {
@@ -206,10 +244,19 @@ while IFS= read -r f; do
     *.plist) echo "$f" >>"$tmp/s.plist"; echo "$f" >>"$tmp/s.secret" ;;
     *.xcconfig) echo "$f" >>"$tmp/s.xcconfig"; echo "$f" >>"$tmp/s.secret"; echo "$f" >>"$tmp/s.build" ;;
     *.pbxproj) echo "$f" >>"$tmp/s.build" ;;
+    *.xcproj)
+      if grep -qxF -- "$f" "$tmp/invalid-projects" 2>/dev/null; then
+        emit "$f" 1 xcode-project-format "The project.xcproj is invalid or has no targets. Check the project format." project-setup
+      fi ;;
     Podfile | */Podfile | Cartfile | */Cartfile) emit "$f" 1 cocoapods "The project uses CocoaPods or Carthage. Use Swift Package Manager." project-setup ;;
     *.strings | *.stringsdict) emit "$f" 1 strings-files "The project uses a .strings or .stringsdict file. Use a String Catalog." localization ;;
   esac
 done <"$tmp/files"
+if [ -f "$tmp/swift5-json" ]; then
+  while IFS=: read -r f n; do
+    emit "$f" "$n" swift5-mode "A target uses Swift 5 or earlier. Set Swift 6 language mode." project-setup
+  done <"$tmp/swift5-json"
+fi
 
 # Deviation markers: an unknown threshold id is a violation; a known one allows its rules in the file.
 tr '\n' '\0' <"$tmp/files" | xargs -0 grep -InHE -- '^[[:space:]]*//[[:space:]]*ios-architecture:[[:space:]]*deviation([[:space:]]|$)' 2>/dev/null |
@@ -405,13 +452,22 @@ fi
 # Project rules: they need the whole project, so they run only with no file arguments.
 if [ $mode = project ]; then
   swift_src=$(grep -E '\.swift$' "$tmp/files" | grep -vE '(^|/)Package\.swift$')
-  pbx=$(grep -E '\.pbxproj$' "$tmp/files" | head -1)
+  pbx=$(grep -E '\.(pbxproj|xcproj)$' "$tmp/files" | head -1)
+  grep -E '\.xcodeproj$' "$tmp/files" | while IFS= read -r bundle; do
+    if ! grep -qxF -- "$bundle/project.pbxproj" "$tmp/files" && ! grep -qxF -- "$bundle/project.xcproj" "$tmp/files"; then
+      emit "$bundle" 1 xcode-project-format "The Xcode project has no supported project file. Use project.pbxproj or project.xcproj." project-setup
+    elif [ -f "$bundle/project.pbxproj" ] && [ ! -s "$bundle/project.pbxproj" ]; then
+      emit "$bundle/project.pbxproj" 1 xcode-project-format "The project.pbxproj is empty. Restore the project file." project-setup
+    fi
+  done
   settings=$(grep -E '\.(plist|xcconfig|pbxproj)$' "$tmp/files")
+  [ ! -s "$tmp/json-settings" ] || settings="$settings
+$tmp/json-settings"
   xcprivacy=$(grep -E '\.xcprivacy$' "$tmp/files")
   # First "file:line" in the Swift sources that matches ERE $1.
   first() { [ -n "$swift_src" ] && printf '%s\n' "$swift_src" | tr '\n' '\0' | xargs -0 grep -nHE -- "$1" 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' | head -1 | cut -d: -f1,2; }
   # Succeed when any of the files in list $1 contains ERE $2.
-  has() { [ -n "$1" ] && printf '%s\n' "$1" | tr '\n' '\0' | xargs -0 grep -qE -- "$2" 2>/dev/null; }
+  has() { [ -n "$(printf '%s\n' "$1" | grep .)" ] && printf '%s\n' "$1" | grep -v '^$' | tr '\n' '\0' | xargs -0 grep -qE -- "$2" 2>/dev/null; }
 
   if [ -n "$pbx" ]; then
     [ -n "$xcprivacy" ] || emit "$pbx" 1 privacy-manifest-missing "The app has no PrivacyInfo.xcprivacy." security-privacy
@@ -438,7 +494,8 @@ activeInputModes~NSPrivacyAccessedAPICategoryActiveKeyboards' | while IFS='~' re
   done
 
   remote=$(grep -E '(^|/)Package\.swift$' "$tmp/files" | tr '\n' '\0' | xargs -0 grep -nHE 'url:[[:space:]]*"https?://' 2>/dev/null | head -1 | cut -d: -f1,2)
-  [ -z "$remote" ] && [ -n "$pbx" ] && grep -q XCRemoteSwiftPackageReference "$pbx" && remote="$pbx:1"
+  case $pbx in *.pbxproj) [ -n "$remote" ] || { grep -q XCRemoteSwiftPackageReference "$pbx" && remote="$pbx:1"; } ;; esac
+  [ -n "$remote" ] || remote=$(head -1 "$tmp/remote-json" 2>/dev/null)
   if [ -n "$remote" ] && ! grep -qE '(^|/)Package\.resolved$' "$tmp/files"; then
     emit "${remote%:*}" "${remote##*:}" package-resolved "The project has remote package dependencies and no committed Package.resolved." project-setup
   fi

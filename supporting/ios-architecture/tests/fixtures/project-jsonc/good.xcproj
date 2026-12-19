@@ -1,0 +1,12 @@
+{
+  "packages": [{"kind": "remote", "repository": "https://example.invalid/lib.git", "version": {"kind": "exact", "version": "1.0.0"}},],
+  "build-settings": {"SWIFT_VERSION": "6.0"},
+  "targets": [
+    {"name": "App", "product-type": "application", "build-settings": {
+      "SWIFT_DEFAULT_ACTOR_ISOLATION": "MainActor",
+      "SWIFT_APPROACHABLE_CONCURRENCY": "YES",
+      "INFOPLIST_KEY_ITSAppUsesNonExemptEncryption": "NO",
+      "DESCRIPTION": "https://example.invalid/ /* string */",
+    },},
+  ],
+}

@@ -4,8 +4,9 @@
 # Literal values of common secret formats. A file that matches never leaves the machine.
 SECRET_VALUE_ERE='sk_live_[0-9A-Za-z]{10,}|AKIA[0-9A-Z]{16}|-----BEGIN ([A-Z]+ )?PRIVATE KEY-----|ghp_[0-9A-Za-z]{36}|xox[abprs]-[0-9A-Za-z-]{10,}|AIza[0-9A-Za-z_-]{35}'
 
-# Directories that hold build output or vendored code.
-PRUNE_ERE='/(\.git|\.build|DerivedData|Pods|Carthage|node_modules|\.swiftpm)/'
+# Build output, vendored code, and installed copies of this skill (including its template).
+SKILL_ERE='(^|/)skills/ios-architecture(/|$)'
+PRUNE_ERE="/(\\.git|\\.build|DerivedData|Pods|Carthage|node_modules|\\.swiftpm)/|$SKILL_ERE"
 
 # macOS mktemp ignores TMPDIR without a template and writes in /var/folders, which a sandbox blocks.
 TMP_TEMPLATE=${TMPDIR:-/tmp}
@@ -38,9 +39,9 @@ rel_path() {
   printf '%s\n' "${_r:+$_r/}$(basename "$_a")"
 }
 
-# Print every file of the project relative to PROJECT, without build output.
+# Include bundle directories so an empty or unsupported Xcode project cannot disappear.
 project_files() {
-  (cd "$PROJECT" && find . -type f | grep -vE "$PRUNE_ERE" | sed 's#^\./##' | sort)
+  (cd "$PROJECT" && find . \( -type f -o -type d -name '*.xcodeproj' \) | grep -vE "$PRUNE_ERE" | sed 's#^\./##' | sort)
 }
 
 # Print the change set relative to PROJECT: modified, staged, and untracked files that exist.

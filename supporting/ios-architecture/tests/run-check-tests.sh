@@ -157,3 +157,190 @@ run 1 --audit "$app"
 contains 'pending: Link.swift: check-trust-boundary-input:'
 rejects 'pending: Ignored.swift:'
 printf 'ok: protected findings and pending decisions remain blocking\n'
+
+# Equivalent project formats, including JSONC strings that look like comments.
+for format in pbxproj xcproj; do
+  app=$work/$format
+  mkdir -p "$app/App.xcodeproj"
+  printf '{"code_may_leave_machine":false}\n' >"$app/ios-architecture.json"
+  if [ "$format" = pbxproj ]; then
+    printf 'SWIFT_VERSION = 5.0;\nXCRemoteSwiftPackageReference\n' >"$app/App.xcodeproj/project.$format"
+  else
+    cp "$(dirname "$0")/fixtures/project-jsonc/bad.xcproj" "$app/App.xcodeproj/project.$format"
+  fi
+  run 1 "$app"
+  for rule in swift5-mode app-default-isolation app-approachable-concurrency privacy-manifest-missing export-compliance accessibility-audit package-resolved; do
+    contains ": $rule:"
+  done
+  contains 'check: 7 violations, 0 pending decisions'
+  if [ "$format" = pbxproj ]; then
+    printf 'SWIFT_VERSION = 6.0;\nSWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;\nSWIFT_APPROACHABLE_CONCURRENCY = YES;\nITSAppUsesNonExemptEncryption = NO;\n' >"$app/App.xcodeproj/project.$format"
+  else
+    cp "$(dirname "$0")/fixtures/project-jsonc/good.xcproj" "$app/App.xcodeproj/project.$format"
+  fi
+  touch "$app/PrivacyInfo.xcprivacy" "$app/Package.resolved"
+  mkdir "$app/AppUITests"
+  printf 'let app = XCUIApplication()\nfunc audit() { performAccessibilityAudit() }\n' >"$app/AppUITests/Audit.swift"
+  run 0 "$app"
+done
+printf 'ok: passing and failing projects in both formats\n'
+
+app=$work/xcproj
+for invalid in '' '{}' 'null' '[]' '{"targets":[]}' '{"targets":[' '{"targets":[1 2]}' \
+  '{"targets":[{"build-settings":{"SWIFT_VERSION":6 0}}]}' \
+  '{"targets":[{}]} /* unterminated' '{"targets":[{}],"description":"unterminated}' \
+  '{"targets":[{}],"description":"bad\q"}' '{"targets":[{}],,}' \
+  '{"targets":[{}],"data":{,}}' '{"targets":[{}],"data":[,]}' \
+  '{"targets":[{}],"data":{"key":,}}' '{"targets":[{}],"data":6/* boundary */0}' \
+  '{"targets":[{}],"description":"raw
+newline"}'; do
+  printf '%s\n' "$invalid" >"$app/App.xcodeproj/project.xcproj"
+  run 1 "$app" 2>"$work/stderr"
+  contains ': xcode-project-format:'
+  [ ! -s "$work/stderr" ] || { cat "$work/stderr"; exit 1; }
+done
+# jq accepts streams by default: no earlier or later document may be ignored.
+for prefix in '{}' '[]' '{"targets":[{}]}'; do
+  printf '%s\n' "$prefix" >"$app/App.xcodeproj/project.xcproj"
+  cat "$(dirname "$0")/fixtures/project-jsonc/good.xcproj" >>"$app/App.xcodeproj/project.xcproj"
+  run 1 "$app" 2>"$work/stderr"
+  contains ': xcode-project-format:'
+  [ ! -s "$work/stderr" ] || { cat "$work/stderr"; exit 1; }
+done
+cp "$(dirname "$0")/fixtures/project-jsonc/good.xcproj" "$app/App.xcodeproj/project.xcproj"
+printf '\n{\n' >>"$app/App.xcodeproj/project.xcproj"
+run 1 "$app" 2>"$work/stderr"
+contains ': xcode-project-format:'
+[ ! -s "$work/stderr" ] || { cat "$work/stderr"; exit 1; }
+rm "$app/App.xcodeproj/project.xcproj"
+run 1 "$app"
+contains 'App.xcodeproj:1: xcode-project-format:'
+printf 'ok: empty, malformed and unsupported project bundles cannot silently pass\n'
+# An empty legacy project is also a format error, even if other app files are compliant.
+: >"$app/App.xcodeproj/project.pbxproj"
+run 1 "$app"
+contains 'App.xcodeproj/project.pbxproj:1: xcode-project-format:'
+
+# A local package and setting-like strings are not a remote dependency or build settings.
+cat >"$app/App.xcodeproj/project.xcproj" <<'EOF'
+{"targets":[{"name":"App","build-settings":{"SWIFT_VERSION":"6.0"}}],
+ "packages":[{"kind":"local","path":"../Core"}, /* after comma */],
+ "description":"https://example.invalid/ /* x */ // XCRemoteSwiftPackageReference SWIFT_VERSION = 5; SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;"}
+EOF
+rm "$app/Package.resolved" "$app/App.xcodeproj/project.pbxproj"
+run 1 "$app"
+contains ': app-default-isolation:'
+rejects ': swift5-mode:'
+rejects ': package-resolved:'
+printf 'ok: JSONC comments, strings and local packages keep their meaning\n'
+
+# Legacy exclusions must not turn explicit or changed vendored security violations into passes.
+mkdir -p "$app/Pods"
+printf 'print("debug")\n' >"$app/Pods/File.swift"
+run 1 "$app" Pods/File.swift
+contains 'Pods/File.swift:1: print-log:'
+git init -q "$app"
+git -C "$app" add -A
+printf 'let logger = Logger()\nlogger.info("value")\n' >"$app/Pods/Changed.swift"
+run 1 "$app"
+contains 'pending: Pods/Changed.swift: check-personal-data-in-log:'
+printf 'ok: explicit and changed vendored security checks retain their scope\n'
+
+# Accurate per-value lines, arrays, exact values and app versus test-target settings.
+app=$work/target-settings
+mkdir -p "$app/App.xcodeproj" "$app/AppUITests"
+touch "$app/PrivacyInfo.xcprivacy"
+printf 'func audit() { performAccessibilityAudit() }\n' >"$app/AppUITests/Audit.swift"
+cat >"$app/App.xcodeproj/project.xcproj" <<'EOF'
+{
+  /* preserve
+     comment line numbers */
+  "build-settings":{"SWIFT_VERSION":"6.0","SWIFT_DEFAULT_ACTOR_ISOLATION":["MainActor"],"SWIFT_APPROACHABLE_CONCURRENCY":["YES"],"INFOPLIST_KEY_ITSAppUsesNonExemptEncryption":"NO"},
+  "targets":[
+    {"product-type":"application","build-settings":{"SWIFT_VERSION":"5.0"}},
+    {"product-type":"unit-test","build-settings":{"SWIFT_VERSION":["5.0"]}},
+  ],
+}
+EOF
+run 1 "$app"
+contains 'project.xcproj:6: swift5-mode:'
+contains 'project.xcproj:7: swift5-mode:'
+contains 'check: 2 violations, 0 pending decisions'
+git init -q "$app"
+git -C "$app" add -A
+git -C "$app" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm fixture --no-gpg-sign
+run 0 --since HEAD "$app"
+contains 'existing: App.xcodeproj/project.xcproj:6: swift5-mode:'
+contains 'existing: App.xcodeproj/project.xcproj:7: swift5-mode:'
+printf '{"targets":[{"product-type":"application","build-settings":{"SWIFT_VERSION":["5.0","5.0"]}}]}\n' >"$app/App.xcodeproj/project.xcproj"
+run 1 "$app" App.xcodeproj/project.xcproj
+contains 'check: 1 violations, 0 pending decisions'
+cat >"$app/App.xcodeproj/project.xcproj" <<'EOF'
+{"targets":[
+ {"product-type":"application","build-settings":{"SWIFT_DEFAULT_ACTOR_ISOLATION":"MainActorElse","SWIFT_APPROACHABLE_CONCURRENCY":"YESNO"}},
+ {"product-type":"unit-test","build-settings":{"SWIFT_DEFAULT_ACTOR_ISOLATION":"MainActor","SWIFT_APPROACHABLE_CONCURRENCY":"YES","INFOPLIST_KEY_ITSAppUsesNonExemptEncryption":"NO"}}
+]}
+EOF
+run 1 "$app"
+contains ': app-default-isolation:'
+contains ': app-approachable-concurrency:'
+contains ': export-compliance:'
+cat >"$app/App.xcodeproj/project.xcproj" <<'EOF'
+{"targets":[{"product-type":"application","configurations":[{"name":"Debug","build-settings":{
+ "SWIFT_VERSION":["6.0"],"SWIFT_DEFAULT_ACTOR_ISOLATION":["MainActor"],"SWIFT_APPROACHABLE_CONCURRENCY":["YES"],"INFOPLIST_KEY_ITSAppUsesNonExemptEncryption":["NO"]
+}}]}]}
+EOF
+run 0 "$app"
+for settings in 'null' '[]' '{"SWIFT_VERSION":5}' '{"SWIFT_VERSION":[5]}' '{"SWIFT_VERSION":{"value":"5.0"}}'; do
+  printf '{"targets":[{"build-settings":%s}]}\n' "$settings" >"$app/App.xcodeproj/project.xcproj"
+  run 1 "$app"
+  contains ': xcode-project-format:'
+done
+printf 'ok: exact application settings, array values and accurate version locations\n'
+
+# Escaped delimiters and comment-like text stay literal; comments may follow trailing commas.
+cat >"$app/App.xcodeproj/project.xcproj" <<'EOF'
+{
+  "targets":[{"product-type":"application","build-settings":{
+    "SWIFT_VERSION":"6.0",
+    "SWIFT_DEFAULT_ACTOR_ISOLATION":"MainActor",
+    "SWIFT_APPROACHABLE_CONCURRENCY":"YES",
+    "ITSAppUsesNonExemptEncryption":"NO",
+  /* keep the comma's source line */ } }, // after an object
+  ],
+  "description":"escaped quote: \" // /* and backslash: \\",
+  "files":[
+EOF
+awk 'BEGIN { for (i = 0; i < 1500; i++)
+  printf "{\"path\":\"Sources/Features/Checkout/CartItem%04d.swift\",\"type\":\"source\"},\n", i
+}' >>"$app/App.xcodeproj/project.xcproj"
+printf '] /* after an array */ ,\n}\n' >>"$app/App.xcodeproj/project.xcproj"
+run 0 "$app" 2>"$work/stderr"
+[ ! -s "$work/stderr" ] || { cat "$work/stderr"; exit 1; }
+printf 'ok: escaped strings, trailing comments and 1500 file references\n'
+
+for scenario in pbxproj:normal pbxproj:audit xcproj:normal xcproj:audit; do
+  format=${scenario%:*}; mode=${scenario#*:}
+  app=$work/installed-$format-$mode
+  mkdir -p "$app/App.xcodeproj" "$app/.agents/skills"
+  if [ "$format" = pbxproj ]; then printf '// no build settings\n' >"$app/App.xcodeproj/project.pbxproj"
+  else printf '{"targets":[{"product-type":"application"}]}\n' >"$app/App.xcodeproj/project.xcproj"; fi
+  installed=$app/.agents/skills/ios-architecture/template
+  skill=$(dirname "$check")/..
+  mkdir -p "$installed/App" "$installed/Config"
+  cp "$skill/template/App/__APP__/AppShell/RootView.swift" "$installed/App/RootView.swift"
+  cp "$skill/template/App/Config/Shared.xcconfig" "$installed/Config/Shared.xcconfig"
+  cp "$skill/template/App/__APP__/Info.plist" "$installed/App/Info.plist"
+  cp "$skill/template/App/__APP__/PrivacyInfo.xcprivacy" "$installed/App/PrivacyInfo.xcprivacy"
+  printf 'func audit() { performAccessibilityAudit() }\n' >"$installed/App/Audit.swift"
+  mkdir -p "$app/.claude/skills"
+  cp -R "$app/.agents/skills/ios-architecture" "$app/.claude/skills/ios-architecture"
+  git init -q "$app"
+  git -C "$app" add -A
+  if [ "$mode" = audit ]; then run 1 --audit "$app"; else run 1 "$app"; fi
+  contains 'check: 5 violations, 0 pending decisions'
+  rejects '.agents/'
+  rejects '.claude/'
+  run 0 "$app" .agents/skills/ios-architecture/template/App/RootView.swift
+done
+printf 'ok: installed skills cannot satisfy rules or enter normal/audit decisions\n'

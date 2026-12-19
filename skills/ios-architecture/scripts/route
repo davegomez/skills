@@ -69,7 +69,7 @@ fi
 rows_for() { # file
   case $1 in
     Package.swift | */Package.swift) printf '%s\n' project-setup architecture concurrency ;;
-    *.xcconfig | *.pbxproj | *.entitlements | *Package.resolved | *.swiftlint.yml | *.swift-format | *.xcscheme) echo project-setup ;;
+    *.xcconfig | *.pbxproj | *.xcproj | *.entitlements | *Package.resolved | *.swiftlint.yml | *.swift-format | *.xcscheme) echo project-setup ;;
     Podfile* | */Podfile* | Cartfile* | */Cartfile*) printf '%s\n' project-setup migration ;;
     *Info.plist) printf '%s\n' project-setup security-privacy ;;
     *.xcprivacy) printf '%s\n' security-privacy release ;;

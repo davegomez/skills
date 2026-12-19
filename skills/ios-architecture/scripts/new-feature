@@ -90,6 +90,8 @@ is_version "$min_ios" || die "minimum_ios in $profile is not valid"
 [ "$name" != "$app" ] || die "feature name '$name' must differ from the app name"
 
 pbxproj=$project/App/$app.xcodeproj/project.pbxproj
+[ ! -e "$project/App/$app.xcodeproj/project.xcproj" ] ||
+    die "new-feature does not support project.xcproj; add the feature package and registration in Xcode instead; nothing changed"
 root=$project/App/$app/$app.swift
 workspace=$project/$app.xcworkspace/contents.xcworkspacedata
 plan=$project/ci/test-plan.xctestplan

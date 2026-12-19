@@ -258,6 +258,8 @@ expect "route: pre-edit on a clean tree routes existing and planned files" "$?:$
 expect "route: an existing file routes by content" "$(rows "$out" "$view")" "accessibility architecture localization navigation performance security-privacy testing ui-framework"
 expect "route: a planned file routes by path" "$(rows "$out" "$planned")" "architecture testing"
 expect "route: a planned file routes by name" "$(rows "$out" App/MyApp/MyApp.entitlements)" "project-setup"
+out=$("$S/route" "$work/clean" App/MyApp.xcodeproj/project.xcproj)
+expect "route: project.xcproj has a static setup route" "$?:$(rows "$out" App/MyApp.xcodeproj/project.xcproj)" "0:project-setup"
 "$S/route" "$work/clean" ../Outside.swift >/dev/null 2>&1
 expect "route: a planned path outside the project exits 2" "$?" 2
 mkdir -p "$work/clean/${planned%/*}"

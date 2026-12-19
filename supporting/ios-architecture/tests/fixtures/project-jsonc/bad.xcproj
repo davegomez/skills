@@ -1,0 +1,15 @@
+{
+  // Xcode 27's inline remote package representation.
+  "packages": [
+    {"kind": "remote", "repository": "https://example.invalid/lib.git", "version": {"kind": "exact", "version": "1.0.0"}},
+  ],
+  "targets": [
+    {"name": "App", "product-type": "application", "build-settings": {
+      "SWIFT_VERSION": "5.0",
+      /* Commented settings must not count as compliance. */
+      // "SWIFT_DEFAULT_ACTOR_ISOLATION": "MainActor",
+      // "SWIFT_APPROACHABLE_CONCURRENCY": "YES",
+      "DESCRIPTION": "quoted \", } /* not a comment */ // SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor; SWIFT_APPROACHABLE_CONCURRENCY = YES; ITSAppUsesNonExemptEncryption",
+    }},
+  ],
+}

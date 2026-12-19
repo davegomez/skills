@@ -1,4 +1,5 @@
 App/Config/Release.xcconfig:2: xcconfig-secret
+App/Empty.xcodeproj:1: xcode-project-format
 App/Legacy.xcodeproj/project.pbxproj:1: accessibility-audit
 App/Legacy.xcodeproj/project.pbxproj:1: app-approachable-concurrency
 App/Legacy.xcodeproj/project.pbxproj:1: app-default-isolation

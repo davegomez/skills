@@ -128,6 +128,11 @@ expect_fail "rejects a non-identifier name" "Swift identifier" "$scripts/new-fea
 expect_fail "rejects a reserved name" "Swift identifier" "$scripts/new-feature" "$app" Networking
 expect_fail "rejects the app name" "differ from the app name" "$scripts/new-feature" "$app" MyApp
 expect_fail "rejects a folder with no project" "not found" "$scripts/new-feature" "$tmp/noprofile" Checkout
+cp -R "$app" "$tmp/xcproj"
+mv "$tmp/xcproj/App/MyApp.xcodeproj/project.pbxproj" "$tmp/xcproj/App/MyApp.xcodeproj/project.xcproj"
+cp -R "$tmp/xcproj" "$tmp/before-xcproj"
+expect_fail "rejects project.xcproj before writes" "does not support project.xcproj" "$scripts/new-feature" "$tmp/xcproj" Checkout
+expect_pass "project.xcproj rejection changes nothing" diff -r "$tmp/before-xcproj" "$tmp/xcproj"
 expect_pass "new-feature Checkout" "$scripts/new-feature" "$app" Checkout
 cp -R "$app" "$tmp/before-duplicate"
 expect_fail "rejects a duplicate feature" "already exists" "$scripts/new-feature" "$app" Checkout
