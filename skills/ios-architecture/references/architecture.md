@@ -15,12 +15,16 @@ If you adopt TCA, use its current stable major release. Do not ship a beta relea
 
 **Rules for every pattern**
 
-- Put business rules in a domain target. Import only `Foundation`, or nothing.
+- Put business rules in a domain target. Import only `Foundation`, or nothing. A business rule determines a product outcome independently of its screen: price or discount formulas, booking eligibility, product-specific limits or validation, and domain state transitions.
 - Make domain types `struct` or `enum` values that conform to `Sendable` and `Equatable`.
 - Write domain logic as pure functions, for example `(State, Action) -> State`.
 - Keep `@Observable` models in the feature target. Make them call the domain and the injected services.
 - Do not import SwiftUI, UIKit, or StoreKit into a domain target.
 - Use `@Observable` for observable state. Do not use `ObservableObject` or Combine pipelines for new state.
+
+**Presentation versus policy.** Form state, focus, navigation, loading and errors, display filtering or formatting, and disabling a button while busy or while required input is empty belong in presentation. Calling a domain function and displaying or branching on its result does not implement that function's policy. Generic shell matching of a declared `EntitlementRequirement` against loaded entitlements is composition/navigation: the [template's `RootView`](../template/App/__APP__/AppShell/RootView.swift) does this. The product policy that assigns a requirement or determines eligibility belongs in the domain or entitlement service.
+
+**Advisory check.** `check-business-rules-in-view` prints `advisory:` findings without counting violations or changing the exit status. Inspect the cited policy; a conditional, a large file, or a domain-related name alone is not a rule. Keep the check advisory until calibration includes reliable separation on representative, human-labeled code—not just synthetic fixtures. Other checks and unresolved decisions still block.
 
 **Pure reducer example:** the domain target of the [feature template](../template-feature/Sources/__FEATURE__Domain/__FEATURE__Domain.swift).
 

@@ -13,6 +13,8 @@ Set up the project so that every build is reproducible and every environment is 
 - Set the minimum deployment target from your user data. Use `#available` checks for newer APIs.
 - Use Swift Package Manager for all dependencies. Do not add CocoaPods or Carthage.
 
+**Project formats.** `check` reads legacy `project.pbxproj` and Xcode 27 `project.xcproj` (JSON with comments and trailing commas), including string or string-array build settings and inline remote package references. For JSON projects, app defaults come from the project and application-target configurations, not unit-test targets; Swift language-mode checks include every target. An empty or unsupported `.xcodeproj` bundle is a finding, not a pass. Installed `skills/ios-architecture/` copies are excluded from local checks and audits so their template cannot satisfy app rules. `new-feature` edits only the scaffold's legacy project format; it rejects `project.xcproj` before writing. For that format, add the feature package, app registration, workspace reference and test-plan targets in Xcode.
+
 **Workspace layout**
 
 - Create an `.xcworkspace` with the app project in `App/` and local packages in `Packages/`.

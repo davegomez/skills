@@ -1,16 +1,16 @@
 # Decision calibration
 
-The labeled fixtures are in [`fixtures/calibration/`](fixtures/calibration/), with the labels in `labels.tsv`. [`calibrate.sh`](calibrate.sh) runs them with real Jev calls. The model ID `jev-1.14.0` answered every request through the `jev-latest` alias. Thresholds apply to that model. When the alias moves to a new model, run `calibrate.sh` again and compare.
+The labeled fixtures are in [`fixtures/calibration/`](fixtures/calibration/), with the labels in `labels.tsv`. [`calibrate.sh`](calibrate.sh) runs them with real Jev calls. The model ID `jev-1.14.0` answered the original calibration and the business-rule rerun below through the `jev-latest` alias. Thresholds apply to that model. When the alias moves to a new model, run `calibrate.sh` again and compare. The non-business-rule tables retain the original measurements; they were not rerun for issues #4/#5.
 
-`p` is the Noul probability of yes, or the Choice probability of the selected option.
+`p` is the Noul probability of yes, or the Choice probability of the selected option. Business-rule flags are advisory regardless of their score. Historical security tables below say “orchestrator”; the current protected-decision workflow instead requires an independent fallback reviewer for uncertain labels.
 
 ## Threshold rules
 
 | Answer | Rule | Decisions |
 | --- | --- | --- |
 | Add work: a route row or a check flag | Noul `p >= 0.3` | `route`, every `check-*` |
-| Clear the log check | Noul `p <= 0.25`. Between 0.25 and 0.3, escalate to the orchestrator. | `check-personal-data-in-log` |
-| Clear the trust-boundary check | Noul `p <= 0.05`. Between 0.05 and 0.3, escalate to the orchestrator. | `check-trust-boundary-input` |
+| Clear the log check | Noul `p <= 0.25`. Between 0.25 and 0.3, escalate to an independent fallback reviewer. | `check-personal-data-in-log` |
+| Clear the trust-boundary check | Noul `p <= 0.05`. Between 0.05 and 0.3, escalate to an independent fallback reviewer. | `check-trust-boundary-input` |
 | Clear another check, or skip a route row | Noul `p < 0.3`. No band. | `route`, `check-business-rules-in-view`, `check-swallowed-error`, `check-control-accessibility` |
 | Select a layer | Choice `p >= 0.7` | `migration-layer` |
 | Select a route row, or confirm out of bounds | Noul `row_applies` `p <= 0.4`: `none`. Noul `p >= 0.7` and Choice `p >= 0.6`: that row. Otherwise, escalate to the orchestrator. | `out-of-bounds` |
@@ -44,15 +44,32 @@ All 3 violations are flagged. 2 of 2 clean files clear: they score 0.04 to 0.24,
 
 All 3 violations are flagged. 1 false flag at 0.40. Clean files score 0.07 to 0.10 and go to the orchestrator.
 
-### check-business-rules-in-view, check-swallowed-error, check-control-accessibility
+### check-business-rules-in-view (advisory)
+
+Measured 2026-12-18 with `ONLY=check-business-rules-in-view sh supporting/ios-architecture/tests/calibrate.sh`, after refining the question to require visible, product-specific policy rather than presentation state or calls to domain functions. All 9 inputs were synthetic fixtures; the live model reported `jev-1.14.0`. No user project was submitted.
+
+| Fixture | Label | Measured `p` | Outcome at 0.3 |
+| --- | --- | --- | --- |
+| `rules/view-discount.swift` | rule | 0.95 | advisory |
+| `rules/model-eligibility.swift` | rule | 0.97 | advisory |
+| `rules/view-validation.swift` | rule | 0.54 | advisory |
+| `rules/view-display.swift` | none | 0.01 | clear |
+| `rules/model-forward.swift` | none | 0.03 | clear |
+| `rules/CheckoutForm.swift` | none | 0.06 | clear |
+| `rules/BookingEditorModel.swift` | none | 0.17 | clear |
+| `rules/CheckoutDiscountView.swift` | rule | 0.96 | advisory |
+| `rules/BookingPolicyModel.swift` | rule | 0.98 | advisory |
+
+The full-size clean form has focus, sheets, confirmation, navigation, busy/error state and a domain quote call. The clean editor model has form state, search/sort, injected services, validation forwarding and navigation. The violating counterparts retain that presentation code but implement discount/shipping policy or booking notice/capacity/duration rules locally. These files are standalone classifier inputs, not build targets; collaborator types live outside the file.
+
+A temporary, tracked-file copy of the public template was given `{"code_may_leave_machine":true}` and initialized in Git. `scripts/check --audit <temporary-copy>` made 4 Jev decisions and returned exit 0, `check: 0 violations, 0 pending decisions`, with no advisory flags. A separate `scripts/decide check-business-rules-in-view <temporary-copy>/App/__APP__/AppShell/RootView.swift` measured **0.11**, answer `[]`, model `jev-1.14.0`. Its generic matching of declared requirements against loaded entitlements is shell composition, as the clarified rule states; the template code is unchanged.
+
+**Keep advisory.** This run separates 5 synthetic violations (0.54–0.98) from 4 synthetic clean files (0.01–0.17), but the labels and paired fixtures were authored for this change, not independently human-labeled production examples. The lower validation score and the issue's real-app false flags up to 0.91 make promotion unjustified. Require representative, independently human-labeled views/models and stable separation across repeat/model-version runs before making this check blocking. No threshold was raised to fit these fixtures.
+
+### check-swallowed-error, check-control-accessibility (original measurements)
 
 | Fixture | Label | `p` | Outcome |
 | --- | --- | --- | --- |
-| `rules/view-discount.swift` | rule | 0.99 | violation |
-| `rules/model-eligibility.swift` | rule | 0.98 | violation |
-| `rules/view-validation.swift` | rule | 0.98 | violation |
-| `rules/view-display.swift` | none | 0.03 | clear |
-| `rules/model-forward.swift` | none | 0.11 | clear |
 | `errors/decode.swift` | discarded | 0.96 | violation |
 | `errors/file-force.swift` | discarded | 0.98 | violation |
 | `errors/sleep.swift` | none | 0.02 | clear |
@@ -62,7 +79,7 @@ All 3 violations are flagged. 1 false flag at 0.40. Clean files score 0.07 to 0.
 | `a11y/tap-labeled.swift` | none | 0.12 | clear |
 | `a11y/drag-adjustable.swift` | none | 0.20 | clear |
 
-13 of 13 are correct. Violations score 0.96 or more. Clean files score 0.20 or less.
+8 of 8 are correct in the original error/accessibility calibration. Violations score 0.96 or more. Clean files score 0.20 or less.
 
 ### route
 
