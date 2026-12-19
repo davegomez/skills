@@ -29,11 +29,14 @@ A comment line "// ios-architecture: deviation <threshold-id>" in a file suppres
 file, the rules that lib/deviation-rules.tsv lists for the threshold. Security and privacy
 rules are never suppressed.
 
-Recorded flags are violations. A disputed Jev flag stays open until a human operator
-records a disposition with scripts/decide --adjudicate. Agents only report the dispute ID.
+Flags are violations except check-business-rules-in-view: its advisory flags remain visible
+but do not block or count as violations. Pending decisions and decision errors still block.
+Only a human operator may dismiss a confident flag or settle a dispute with
+scripts/decide --adjudicate. Agents report the flag_id or dispute_id from scripts/decide.
 
 Output: 1 line per violation, "file:line: rule-id: message (references/<file>.md)",
 then 1 line per pending decision, "pending: file: decision-id: <status>; next: <action>",
+then 1 line per advisory finding, "advisory: file:line: decision-id: message (references/<file>.md)",
 then 1 line per generated binding diagnostic, "generated: file:line: rule-id: review guidance",
 then 1 line per suppression, "suppressed: file:line: rule-id: deviation <threshold-id>",
 then 1 line per applied resolution, "resolved: file: decision-id: source <fallback|orchestrator|operator>",
@@ -137,6 +140,7 @@ out=$tmp/out
 : >"$tmp/resolved"
 : >"$tmp/decided"
 : >"$tmp/generated"
+: >"$tmp/advisory"
 
 if [ $# -gt 0 ]; then
   [ "$gate" = default ] || die 'check: expected only a project directory'
@@ -216,6 +220,9 @@ uniffi_glue() {
 
 emit() { # file line rule-id message reference
   case $3 in
+  check-business-rules-in-view)
+    printf 'advisory: %s:%s: %s: %s (references/%s.md)\n' "$1" "$2" "$3" "$4" "$5" >>"$tmp/advisory"
+    return ;;
   fixed-font-size)
     if awk -v line="$2" -f "$here/lib/scaled-font.awk" "$1"; then return; fi ;;
   print-log | unchecked-sendable-comment)
@@ -573,6 +580,7 @@ fi
 if [ "$gate" = baseline ]; then compare_baseline; fi
 sort -t: -k1,1 -k2,2n -k3 "$out" | uniq
 cat "$tmp/pending"
+sort -u "$tmp/advisory"
 sort -u "$tmp/generated"
 sort -u "$tmp/suppressed" >"$tmp/suppressed.list"
 cat "$tmp/suppressed.list"

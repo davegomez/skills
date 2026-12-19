@@ -18,10 +18,10 @@
   "questions": {
     "business_rule_in_ui": {
       "type": "noul",
-      "instructions": "Does a view or a view model in `file.content` contain a business rule, instead of a call to a domain function?",
+      "instructions": "Is a product-specific business policy implemented inside a view or observable presentation model in `file.content`? Require a visible calculation or condition that determines a domain outcome, not merely UI behavior. Judge only policy implemented here; do not infer policy from names or from the implementation of a called domain function or injected service.",
       "criteria": {
-        "true": "The view or the model calculates or decides by business policy: prices, totals, discounts, taxes, fees, eligibility, limits, validation rules, or state transitions.",
-        "false": "The view or the model only shows data, formats it for display, controls layout or presentation state, or sends user actions to a domain function or a service."
+        "true": "Inside the view or model, code implements a product rule such as a discount or tax formula, a booking or purchase eligibility condition, a product-specific amount or date limit, substantive domain validation, or a domain state transition. The policy would still be needed without this screen. For example: applying a percentage discount above a spending threshold, rejecting a booking less than 24 hours ahead, or choosing an account entitlement by subscription tier.",
+        "false": "Presentation and orchestration only: form fields, bindings, focus, selection, search or sorting for display, formatting, loading/saving/error state, navigation, sheets, confirmation dialogs, disabling a button while busy or while required input is empty, and forwarding actions to domain functions or injected services. Displaying a domain result or branching on it is not implementing its policy. Generic app-shell matching of an already-declared feature requirement against loaded entitlements is composition/navigation, not the policy that assigns those requirements. A file's size, conditional count, or domain-related names alone are not evidence of a business rule."
       }
     }
   },

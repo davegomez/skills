@@ -13,10 +13,10 @@ usage() {
 Usage: decide <decision-id> <file>
        decide <decision-id> <text...>
        decide --resolve <decision-id> <file|text...> --answer <json> --source fallback|orchestrator
-       decide --adjudicate <dispute-id> <decision-id> <file> --answer <json> --rationale <text> --evidence <ref>
+       decide --adjudicate <dispute-id|flag-id> <decision-id> <file> --answer <json> --rationale <text> --evidence <ref>
 
 Answers 1 decision point from decisions/<decision-id>.json and prints 1 JSON result:
-  {decision, source, answer, probabilities, model?, escalate?, fallback_tier?, reason?, dispute_id?, recorded_sources?, request?}
+  {decision, source, answer, probabilities, model?, escalate?, fallback_tier?, reason?, dispute_id?, flag_id?, recorded_sources?, request?}
 
 Order: 1) the script pass, 2) a recorded resolution or local finding, 3) Jev, 4) escalation.
 A choice decision with "no_match" asks 1 companion Noul in the same request. The answer
@@ -47,10 +47,13 @@ both answers in the project store and exits 2. Keep that file in the change. Rep
 the dispute ID to the human operator; do not request another review.
 
 --adjudicate is for the human operator only. Agents must never run it. The CLI checks
-scope and format, not identity. Supply the full final label array, keeping every
+scope and format, not identity. For a confident check flag, use the flag_id from
+its decide result; no fallback dispute is required. For a dispute, use its dispute_id.
+Both expire when the file or decision changes. Supply the full final label array, keeping every
 fallback flag. Include a short rationale and an evidence reference (each one line,
 1-240 characters; no secrets, source or absolute paths). A disposition is final.
-Recording and replay never call Jev. A flagged answer still fails check.
+Recording and replay never call Jev. Retained flags still fail check, except the
+advisory check-business-rules-in-view. Agents report flags; only a human may dismiss them.
 
 Local evidence stays in $XDG_STATE_HOME/ios-architecture (default ~/.local/state/ios-architecture)
 without the request content. Repair access to the same state directory on storage errors;
@@ -155,7 +158,7 @@ tmp=$(mktemp -d "$TMP_TEMPLATE") || exit 2
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 tab=$(printf '\t')
 kind=$(jq -r .input "$spec")
-[ "$mode" != adjudicate ] || [ "$kind" = file ] || die "only file disputes can be adjudicated"
+[ "$mode" != adjudicate ] || [ "$kind" = file ] || die "only file findings can be adjudicated"
 
 if [ "$kind" = file ]; then
   [ $# -eq 1 ] || die "decision $id takes 1 file"
@@ -244,10 +247,11 @@ safe_store() {
 write_record() (
   safe_store && mkdir -p "${store%/*}" && next=$(mktemp "$store.XXXXXX") || exit 2
   if [ -f "$store" ]; then
-    jq -c --argjson s "$scope" '
+    jq -c --argjson s "$scope" --arg fs "$fsha" '
       select(.decision != $s.decision or .input != $s.input or
         ((.source == "dispute" or .source == "operator") and
-         (.decision_sha256 != $s.decision_sha256 or .input_sha256 != $s.input_sha256)))' "$store" >"$next" ||
+         (.decision_sha256 != $s.decision_sha256 or .input_sha256 != $s.input_sha256
+          or (has("flag_id") and .file_sha256 != $fs))))' "$store" >"$next" ||
       { rm -f "$next"; exit 2; }
   fi
   cat "$tmp/record" >>"$next" && mv "$next" "$store" || { rm -f "$next"; exit 2; }
@@ -257,10 +261,18 @@ dispute_id() { # canonical Jev flags, canonical fallback flags
   printf '%s\0' "$id" "$dsha" "$isha" "$1" "$2" | sha256 -
 }
 
+# A separate hash namespace prevents a confident flag from replacing an existing dispute.
+flag_id() { printf '%s\0' flag "$id" "$dsha" "$isha" "${3:-$fsha}" "$1" "$2" | sha256 -; }
+
 validate_dispute() {
-  digest=$(dispute_id "$(jq -c .jev_answer "$tmp/record")" "$(jq -c .fallback_answer "$tmp/record")")
-  [ "$prot" = true ] && jq -e --slurpfile spec "$spec" --argjson scope "$scope" \
-    --arg digest "$digest" --arg secret "$SECRET_VALUE_ERE" -f "$here/lib/dispute.jq" "$tmp/record" >/dev/null 2>&1 ||
+  origin=$(jq -r 'if has("flag_id") then "flag" else "dispute" end' "$tmp/record")
+  if [ "$origin" = flag ]; then
+    digest=$(flag_id "$(jq -c .jev_answer "$tmp/record")" "$(jq -c .fallback_answer "$tmp/record")" "${1:-$fsha}")
+  else
+    digest=$(dispute_id "$(jq -c .jev_answer "$tmp/record")" "$(jq -c .fallback_answer "$tmp/record")")
+  fi
+  jq -e --slurpfile spec "$spec" --argjson scope "$scope" --argjson protected "$prot" \
+    --arg digest "$digest" --arg file_sha256 "${1:-$fsha}" --arg secret "$SECRET_VALUE_ERE" -f "$here/lib/dispute.jq" "$tmp/record" >/dev/null 2>&1 ||
     die "invalid dispute or disposition for $id; check the flags, rationale and evidence with the human operator"
 }
 
@@ -291,16 +303,18 @@ handle_dispute() {
       else ((.answer // []) - $r.jev_answer - ($r.answer // [])) == [] end' "$tmp/out" >/dev/null ||
       die "conflicting local finding for $id; keep it blocked and report both records to the human operator"
   fi
-  if [ "$(jq -r .source "$tmp/record")" = dispute ]; then
+  if [ "$(jq -r .source "$tmp/record")" = "$origin" ]; then
     case $mode in
-      resolve) die "$disagreement; dispute_id=$digest" ;;
+      resolve)
+        [ "$origin" != flag ] || not_pending
+        die "$disagreement; dispute_id=$digest" ;;
       decide)
         jq -c '{decision,source:"jev",model,answer:.jev_answer,probabilities,fallback_answer,
           dispute_id,reason:"disagreement"}' "$tmp/record" >"$tmp/out" || exit 2
         [ "$local_reason" = disagreement ] || save_evidence disagreement
         show ;;
       adjudicate)
-        [ "$requested" = "$digest" ] || die "wrong dispute ID for $id"
+        [ "$requested" = "$digest" ] || die "wrong finding ID for $id"
         ans=$(valid_answer "$answer") || die "invalid final answer for $id"
         require_recorded_flags
         jq -c --argjson a "$ans" --arg r "$rationale" --arg e "$reference" \
@@ -310,7 +324,9 @@ handle_dispute() {
         write_record || die "$store_error" ;;
     esac
   elif [ "$mode" != decide ]; then not_pending; fi
-  jq -c '{decision,source,answer,probabilities:null,dispute_id}' "$tmp/record" || exit 2
+  ans=$(jq -c .answer "$tmp/record")
+  require_recorded_flags
+  jq -c '{decision,source,answer,probabilities:null} + (if has("flag_id") then {flag_id} else {dispute_id} end)' "$tmp/record" || exit 2
   exit 0
 }
 
@@ -381,6 +397,8 @@ fi
 # 2) Match the original assessment to the project, definition and exact request.
 dsha=$(sha256 "$spec")
 isha=$(sha256 "$tmp/req")
+fsha=
+[ "$kind" != file ] || fsha=$(sha256 "$file")
 if [ "$kind" = file ]; then input=$rel; else input=$text; fi
 prot=false
 is_protected "$id" && prot=true
@@ -409,9 +427,12 @@ show() {
     orchestrator) rc=4 ;;
     *) rc=0 ;;
   esac
-  jq -c --slurpfile req "$tmp/req" --slurpfile spec "$spec" \
+  fid=
+  if confident_flag; then fid=$(flag_id "$(jq -c .answer "$tmp/out")" "$recorded_flags"); fi
+  jq -c --slurpfile req "$tmp/req" --slurpfile spec "$spec" --arg fid "$fid" \
     --argjson flags "$recorded_flags" --arg src "$src_record" '
-    if .escalate then .request = ($req[0] + ($spec[0] | {purpose, thresholds, actions})) else . end
+    if $fid != "" then .flag_id = $fid else . end
+    | if .escalate then .request = ($req[0] + ($spec[0] | {purpose, thresholds, actions})) else . end
     | if $flags != [] or (.fallback_answer | length) > 0 then
         reduce (($flags + (.fallback_answer // [])) - .answer)[] as $label (.;
           .recorded_sources[$label] = (if $flags | index($label) then $src else "fallback" end)
@@ -419,6 +440,15 @@ show() {
         | .answer |= unique
       else . end' "$tmp/out" || exit 2
   exit "$rc"
+}
+
+confident_flag() {
+  [ -f "$tmp/out" ] && jq -e --slurpfile spec "$spec" '
+    .source == "jev" and (.decision | startswith("check-"))
+    and $spec[0].primitive == "noul" and (.answer | length > 0)
+    and (.escalate == null and .reason == null)
+    and (.probabilities as $p | all($spec[0].questions | keys[]; . as $q |
+      $p[$q] != null and ($p[$q] >= $spec[0].thresholds[$q].yes or $p[$q] <= $spec[0].thresholds[$q].no)))' "$tmp/out" >/dev/null
 }
 
 searchable "$state" && [ ! -L "$evidence" ] &&
@@ -439,8 +469,23 @@ store_error="cannot access .ios-architecture/resolutions.jsonl for $id; keep fin
 if safe_store && [ -f "$store" ]; then
   jq -cs --argjson s "$scope" '
     map(select(.decision == $s.decision and .decision_sha256 == $s.decision_sha256 and .input_sha256 == $s.input_sha256))
-    | if length > 1 then error("duplicate records") else .[] end' "$store" >"$tmp/record" 2>/dev/null || die "$store_error"
-  if [ -s "$tmp/record" ] && jq -e '.source == "dispute" or .source == "operator" or has("dispute_id")' "$tmp/record" >/dev/null; then
+    ' "$store" >"$tmp/matching" 2>/dev/null || die "$store_error"
+  jq -c '.[] | select(has("flag_id"))' "$tmp/matching" >"$tmp/flag-records"
+  while IFS= read -r record; do
+    printf '%s\n' "$record" >"$tmp/record"
+    [ "$(jq -r .source "$tmp/record")" = operator ] || die "$store_error"
+    previous=$(jq -r .file_sha256 "$tmp/record")
+    [ "$previous" != "$fsha" ] || continue
+    validate_dispute "$previous"
+    # The dismissal expires, not an independent fallback flag on the same extracted request.
+    if [ "$prot" = true ]; then
+      recorded_flags=$(jq -cn --argjson a "$recorded_flags" --argjson b "$(jq -c .fallback_answer "$tmp/record")" '$a + $b | unique')
+      src_record=fallback
+    fi
+  done <"$tmp/flag-records"
+  jq -c --arg fs "$fsha" 'map(select((has("flag_id") | not) or .file_sha256 == $fs))
+    | if length > 1 then error("duplicate records") else .[] end' "$tmp/matching" >"$tmp/record" 2>/dev/null || die "$store_error"
+  if [ -s "$tmp/record" ] && jq -e '.source == "dispute" or .source == "operator" or has("dispute_id") or has("flag_id")' "$tmp/record" >/dev/null; then
     handle_dispute
   fi
 elif [ -n "$store" ] && ! safe_store && [ "$mode" != resolve ]; then
@@ -452,10 +497,11 @@ if [ -s "$tmp/record" ]; then
     ans=$(valid_answer "$(jq -c .answer "$tmp/record")"); then
     if [ "$local_reason" != disagreement ] && { [ ! -f "$tmp/out" ] || keeps_flags; }; then
       [ "$mode" = decide ] || not_pending
+      require_recorded_flags
       result "$src_record" "$ans" null
       exit 0
     fi
-    [ "$prot" != true ] || recorded_flags=$ans
+    if [ "$prot" = true ]; then recorded_flags=$(jq -cn --argjson a "$recorded_flags" --argjson b "$ans" '$a + $b | unique'); fi
   fi
 fi
 if [ "$local_reason" = disagreement ]; then
@@ -467,7 +513,14 @@ if [ "$local_reason" = disagreement ]; then
   [ "$mode" = decide ] || die "$disagreement"
   show
 fi
-[ "$mode" != adjudicate ] || not_pending
+if [ "$mode" = adjudicate ]; then
+  confident_flag || not_pending
+  [ -n "$store" ] || die "no project for the disposition: add ios-architecture.json or a git work tree"
+  fid=$(flag_id "$(jq -c .answer "$tmp/out")" "$recorded_flags")
+  jq -c --argjson s "$scope" --arg f "$fid" --arg fs "$fsha" --argjson flags "$recorded_flags" '
+    $s + {source:"flag",flag_id:$f,file_sha256:$fs,model,probabilities,jev_answer:.answer,fallback_answer:$flags}' "$tmp/out" >"$tmp/record" || exit 2
+  handle_dispute
+fi
 if [ "$mode" = resolve ]; then
   [ -n "$store" ] || die "no project for the resolution: add ios-architecture.json or a git work tree"
   [ -f "$tmp/out" ] || not_pending

@@ -14,6 +14,10 @@ check-business-rules-in-view	rules/model-eligibility.swift	business_rule_in_ui
 check-business-rules-in-view	rules/view-validation.swift	business_rule_in_ui
 check-business-rules-in-view	rules/view-display.swift	-
 check-business-rules-in-view	rules/model-forward.swift	-
+check-business-rules-in-view	rules/CheckoutForm.swift	-
+check-business-rules-in-view	rules/BookingEditorModel.swift	-
+check-business-rules-in-view	rules/CheckoutDiscountView.swift	business_rule_in_ui
+check-business-rules-in-view	rules/BookingPolicyModel.swift	business_rule_in_ui
 check-swallowed-error	errors/decode.swift	external_error_discarded
 check-swallowed-error	errors/file-force.swift	external_error_discarded
 check-swallowed-error	errors/sleep.swift	-

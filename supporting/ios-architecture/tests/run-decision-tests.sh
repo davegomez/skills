@@ -102,7 +102,7 @@ expect "check: the decided lines come before the summary" "$(printf '%s\n' "$out
 
 reset_stub
 out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/clear "$S/check" "$work/goodjev" "$view")
-expect "check: repeat keeps both decided and pending violations without a call" "$?:$(called):$(printf '%s\n' "$out" | tail -1)" "1:no:check: 2 violations, 1 pending decisions"
+expect "check: repeat keeps both decided and pending violations without a call" "$?:$(called):$(printf '%s\n' "$out" | tail -1)" "1:no:check: 1 violations, 1 pending decisions"
 
 # A failed assessment is open work, not a review that can be resolved.
 mkdir "$work/unsaved"
@@ -305,7 +305,7 @@ profile "$work/resflag" false
 out=$("$S/check" "$work/resflag" "$view")
 (cd "$work/resflag" && "$S/decide" --resolve check-business-rules-in-view "$view" --answer '["business_rule_in_ui"]' --source fallback >/dev/null)
 out=$("$S/check" "$work/resflag" "$view")
-expect "resolve: a recorded flag is a violation" "$?" 1
+expect "resolve: an advisory flag does not override a pending security decision" "$?" 3
 has "resolve: the violation names the recorded source" "$out" "$view:7: check-business-rules-in-view: Move the rule into a pure function in the domain target, and call it from the view or the model. Recorded fallback answer. (references/architecture.md)"
 
 # A stale record: the file changes, so the input hash changes and the decision escalates again.
@@ -680,6 +680,123 @@ printf '{"code_may_leave_machine": false}\n' >"$work/clean/ios-architecture.json
 out=$("$S/route" "$work/clean")
 expect "route: the profile has no row and no decision" "$?:$(called):$(rows "$out" ios-architecture.json):$(printf '%s\n' "$out" | grep -c '^pending:')" "0:no:none:0"
 rm "$work/clean/ios-architecture.json"
+
+# Confident findings are human-only dispositions, never ordinary agent resolutions.
+for id in check-business-rules-in-view check-trust-boundary-input check-personal-data-in-log; do
+  project=$work/confident-$id
+  mkdir "$project"
+  profile "$project" true
+  if [ "$id" = check-business-rules-in-view ]; then
+    printf 'struct Form: View { var body: some View { Text("Form") } }\n' >"$project/input.swift"
+  elif [ "$id" = check-trust-boundary-input ]; then
+    printf 'func paste() { redeem(UIPasteboard.general.string ?? "") }\n' >"$project/input.swift"
+  else
+    cp "$fx/calibration/log/age-number.swift" "$project/input.swift"
+  fi
+  confident=$work/confident-response
+  mkdir -p "$confident"
+  cp "$fx/responses/flag/"*.json "$confident/"
+  jq '.answers |= with_entries(.value.noul = 0.99)' "$fx/responses/trust-low/link_side_effect.json" >"$confident/link_side_effect.json"
+  jq '.answers |= with_entries(.value.noul = 0.99)' "$fx/responses/flag/number_sensitive.json" >"$confident/number_sensitive.json"
+  out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$confident "$S/decide" "$id" "$project/input.swift")
+  expect "confident: fully decided flag ($id)" "$?" 0
+  flag=$(printf '%s' "$out" | jq -r .flag_id)
+  expect "confident: scoped identifier ($id)" "${#flag}" 64
+  reset_stub
+  out=$("$S/check" "$project" input.swift)
+  rc=$?
+  if [ "$id" = check-business-rules-in-view ]; then expect "confident: advisory stays nonblocking" "$rc" 0
+  else expect "confident: security flags block before disposition ($id)" "$rc" 1; fi
+  err=$("$S/decide" --resolve "$id" "$project/input.swift" --answer '[]' --source fallback 2>&1)
+  expect "confident: fallback cannot dismiss ($id)" "$?:$(called)" 2:no
+  for meta in '' ' ' /private/path "$(printf 'two\nlines')"; do
+    err=$("$S/decide" --adjudicate "$flag" "$id" "$project/input.swift" --answer '[]' --rationale "$meta" --evidence PR-50 2>&1)
+    expect "confident: mandatory safe rationale ($id)" "$?:$(called)" 2:no
+  done
+  err=$("$S/decide" --adjudicate wrong "$id" "$project/input.swift" --answer '[]' --rationale reviewed --evidence PR-50 2>&1)
+  expect "confident: wrong identifier ($id)" "$?:$(called)" 2:no
+  for final in '["bogus"]' '[] []'; do
+    err=$("$S/decide" --adjudicate "$flag" "$id" "$project/input.swift" --answer "$final" --rationale reviewed --evidence PR-50 2>&1)
+    expect "confident: invalid final answer ($id)" "$?" 2
+  done
+  err=$("$S/decide" --adjudicate "$flag" "$id" "$project/input.swift" --answer '[]' --rationale reviewed --evidence '' 2>&1)
+  expect "confident: evidence is mandatory ($id)" "$?" 2
+  # This exercises the operator CLI with synthetic data; no real finding is dismissed.
+  out=$("$S/decide" --adjudicate "$flag" "$id" "$project/input.swift" --answer '[]' --rationale 'Reviewed synthetic fixture' --evidence PR-50)
+  expect "confident: operator disposition without Jev ($id)" "$?:$(called)" 0:no
+  out=$("$S/check" "$project" input.swift)
+  expect "confident: cleared check ($id)" "$?" 0
+  has "confident: resolved output ($id)" "$out" "resolved: input.swift: $id: source operator"
+  has "confident: scope and metadata retained ($id)" "$(jq -c '[.source,.rationale,.evidence,(.input_sha256|length),(.decision_sha256|length)]' "$project/$store")" '["operator","Reviewed synthetic fixture","PR-50",64,64]'
+  err=$("$S/decide" --adjudicate "$flag" "$id" "$project/input.swift" --answer '[]' --rationale reviewed --evidence PR-51 2>&1)
+  expect "confident: disposition is final ($id)" "$?" 2
+  cp "$project/$store" "$work/flag-record"
+  for damage in 'del(.rationale)' '.evidence=" "' '.flag_id="wrong"' '.jev_answer=[]' '.answer=["bogus"]' '.request="source"' '.source="flag" | del(.answer,.rationale,.evidence)'; do
+    jq -c "$damage" "$work/flag-record" >"$project/$store"
+    out=$(HOME=$work/no-history "$S/decide" "$id" "$project/input.swift" 2>&1)
+    expect "confident: malformed disposition blocks ($id, $damage)" "$?:$(called)" 2:no
+  done
+  cp "$work/flag-record" "$project/$store"
+  cp -R "$project" "$project-copy"
+  out=$(HOME=$work/no-history "$S/check" "$project-copy" input.swift)
+  expect "confident: portable exact-content disposition ($id)" "$?:$(called)" 0:no
+  printf '\n' >>"$work/skill/decisions/$id.json"
+  err=$("$work/skill/scripts/decide" --adjudicate "$flag" "$id" "$project/input.swift" --answer '[]' --rationale reviewed --evidence PR-51 2>&1)
+  expect "confident: changed definition cannot inherit a disposition ($id)" "$?:$(called)" 2:no
+  cp "$S/../decisions/$id.json" "$work/skill/decisions/$id.json"
+  # For the log check this comment is outside its extracted request; whole-file scope still expires.
+  printf '// changed content\n' >>"$project/input.swift"
+  err=$("$S/decide" --adjudicate "$flag" "$id" "$project/input.swift" --answer '[]' --rationale reviewed --evidence PR-51 2>&1)
+  expect "confident: changed content cannot inherit a disposition ($id)" "$?:$(called)" 2:no
+  profile "$project" false
+  out=$("$S/check" "$project" input.swift)
+  hasnt "confident: changed content has no resolution ($id)" "$out" 'resolved:'
+done
+
+# A confident local flag cannot erase an independently recorded fallback-positive label.
+project=$work/confident-import
+mkdir "$project"
+profile "$project" false
+cp "$fx/calibration/log/age-number.swift" "$project/log.swift"
+out=$("$S/decide" "$log" "$project/log.swift")
+out=$("$S/decide" --resolve "$log" "$project/log.swift" --answer '["public_value_sensitive"]' --source fallback)
+cp "$project/$store" "$work/imported-flag"
+rm "$project/$store"
+profile "$project" true
+jq '.answers.number_sensitive.noul=0.99 | .answers.public_value_sensitive.noul=0.01' "$fx/responses/flag/number_sensitive.json" >"$confident/number_sensitive.json"
+out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$confident "$S/decide" "$log" "$project/log.swift")
+expect "confident: local security flag is fully decided" "$?" 0
+cp "$work/imported-flag" "$project/$store"
+out=$("$S/decide" "$log" "$project/log.swift")
+expect "confident: combine imported and local positives" "$(printf '%s' "$out" | jq -c .answer)" '["number_sensitive","public_value_sensitive"]'
+flag=$(printf '%s' "$out" | jq -r .flag_id)
+reset_stub
+err=$("$S/decide" --adjudicate "$flag" "$log" "$project/log.swift" --answer '[]' --rationale reviewed --evidence PR-52 2>&1)
+expect "confident: operator cannot drop fallback positive" "$?:$(called)" 2:no
+out=$("$S/decide" --adjudicate "$flag" "$log" "$project/log.swift" --answer '["public_value_sensitive"]' --rationale 'Reviewed synthetic counter' --evidence PR-52)
+expect "confident: operator may clear only the local flag" "$?:$(called)" 0:no
+out=$("$S/check" "$project" log.swift)
+expect "confident: retained fallback-positive still blocks" "$?" 1
+has "confident: retained finding credits operator" "$out" 'Recorded operator answer.'
+printf '// unrelated edit outside the extracted log lines\n' >>"$project/log.swift"
+out=$("$S/decide" "$log" "$project/log.swift")
+expect "confident: edit expires dismissal but preserves independent fallback positives" "$?:$(printf '%s' "$out" | jq -c .answer)" '0:["number_sensitive","public_value_sensitive"]'
+flag=$(printf '%s' "$out" | jq -r .flag_id)
+err=$("$S/decide" --adjudicate "$flag" "$log" "$project/log.swift" --answer '[]' --rationale reviewed --evidence PR-53 2>&1)
+expect "confident: expired disposition cannot hide fallback flags" "$?:$(called)" 2:no
+out=$("$S/check" "$project" log.swift)
+expect "confident: both positives block after an unrelated edit" "$?" 1
+has "confident: stale fallback remains visible" "$out" 'Recorded fallback answer.'
+
+# An isolated business-rule flag is visible but cannot block an otherwise clean check.
+project=$work/advisory
+mkdir "$project"
+profile "$project" true
+printf 'struct Form: View { var body: some View { Text("Form") } }\n' >"$project/Form.swift"
+out=$(TYPESAFE_API_KEY=test-key-123 STUB_BODY=$fx/responses/flag "$S/check" "$project" Form.swift)
+expect "advisory: business-rule flag does not change exit status" "$?" 0
+has "advisory: visible finding" "$out" 'advisory: Form.swift:1: check-business-rules-in-view:'
+has "advisory: not counted as a violation" "$out" 'check: 0 violations, 0 pending decisions'
 
 # ---------- existing-app profile ----------
 # An existing project holds a profile with only code_may_leave_machine.
