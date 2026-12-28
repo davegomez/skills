@@ -1,7 +1,7 @@
 # grill-with-ui
 
 A skill for coding agents that moves a "grilling" design interview out of the terminal and
-onto a local browser page. The agent asks its questions in one document, each with lettered options
+onto a local browser page. The agent asks its questions on one page, each with lettered options
 and a marked recommendation. You answer them in any order, defer or reopen them, discuss
 any single one in its own thread without losing the rest of the session, and press one
 button, **Send to Agent**, to ship everything you staged as a single turn. At the end the
@@ -71,7 +71,7 @@ When the `grilling` and `domain-modeling` skills from
 grill follows them, as Matt's `grill-with-docs` does. You can keep that skill installed and use
 either one. This grill reads your glossary and ADRs before round 1, writes each settled term to
 the glossary during the grill, and offers an ADR for each durable decision as a question on the
-page. Without them, the grill is standalone and writes only the design doc. The top of the page
+page. Without them, the grill is standalone and writes only the design doc. **Terms**
 says which of the two is in use. A round has at most three questions in both.
 
 ## Use
@@ -85,19 +85,26 @@ In any project:
 The agent opens the page in your browser and prints its URL too, in case no browser
 could be opened (a headless or remote machine).
 
-The page is one document that you read from top to bottom. Settled questions are short rows
-with the answer marked; **Change** or **Answer** opens one again. The current round comes
-next: first each difficult question with all its options, then the quick checks, where the
-agent proposes an answer and you select **Accept** or **Read the options**. On a wide window a
-reading map on the left shows each question, its state, and the time that is left to read. On a
-small one the same list is in **More**.
+The page shows one question at a time, with everything about it on one screen. The list on the
+left has each question, its state, and the letter of your answer. The question is in the
+middle, with its options and the recommendation. Its pros and cons and its discussion are on the
+right. On a small window the discussion moves below the question, and on a phone **Question 4 of
+8** opens the list.
+
+Each state has its own color in the list: teal is staged, yellow is sent, green is decided, grey
+is deferred, and red is reopened. An open question has no color. The option that you select
+has the color of its question.
 
 - **Answer** with an option or in your own words. "Select 1 or more" marks a question that
-  takes a set. Your own words are staged only when you press **Stage text** (or ⌘↩ in the
-  field); until then the bar names the question and Send leaves the text in its field.
-- **Discuss** a question in the field below it, **Defer** it, or **Reopen** a settled one.
-- **Explore deeper** goes to the agent at once. The pros and cons of each option appear below
-  the question.
+  takes a set. **Accept** takes the recommendation; a question to decide carefully with single-choice
+  options has no Accept, so you select the option yourself. Your own words are staged only when you press
+  **Stage text** (or ⌘↩ in the field); until then the bar names the question and Send leaves the
+  text in its field.
+- **Next open question** goes to the next one that waits for you, and stays in the same place.
+- **Discuss** a question in the field on the right, **Defer** it, or **Reopen** a settled one.
+  The list says **New reply** when the agent answers on a question that is not on the screen.
+- **Explore deeper** goes to the agent at once. The pros and cons of each option appear above
+  the discussion.
 - **Send N to Agent** (⌘↩) ships everything that is staged in one turn, with the text left in
   any discussion or feedback field. If it fails, everything stays staged.
 
@@ -106,31 +113,34 @@ the next Send waits until it is ready. The bar says what the agent does, and whe
 listens.
 
 Each question has an **importance level** (Decide carefully, Your call, Check, or Skim) and a
-short reason. Select the level to read what the levels mean. Under each option, words rate it as
-good, mixed, or poor on user experience, technical correctness, risk, and cost; the agent sets
-its own axes at the start when those do not fit the topic. A Your call question is taste, so it
-shows **My lean** and no ratings. A question from an older session, with no level, shows all its
-options.
+short reason. Select the level to read what the levels mean. The list names the first two, and
+one button accepts all the low-stakes answers together. The options are a table: a row for each
+option, and a column for each axis (user experience, technical correctness, risk, and cost). Each
+rating is a word with a full, half, or empty circle. The agent sets its own axes at the start when
+those do not fit the topic. A Your call question is taste, so it shows **My lean** and no ratings.
 
 **Visualize** asks the agent for one picture of the design so far: an interactive HTML
 prototype when the topic is a UI, an architecture or flow diagram otherwise. When the topic is
 a change to an existing app, the prototype is drawn inside the real page it changes, with the
-app's own look. The page tells you when the visual is ready, and **Open the visual** shows it
+app's own look. The page tells you when the visual is ready, and **Open the visual** at the top shows it
 with its own feedback. Undecided parts are drawn from the recommendations and marked "assumed".
 Feedback ships with your next Send and redraws the visual; a note that contradicts an answered
 question reopens that question rather than silently changing your answer. Ordinary answers do
 not redraw it. When decisions change what it shows, the page says that it is older than your
 last decisions, and **Draw it again** requests a new version.
 
-**Settings** has the theme and **Use a subagent for the visual**, which is on by default: the
+**Use subagent**, joined to **Visualize**, is on by default: the
 agent briefs a subagent, so the markup stays out of the interview's context and the interview
 goes on while it is drawn. Set it to off at the end of the grill for a faster visual, drawn in
 the agent's own turn; Send then waits until it is done. The choice is kept per grill and is read
 when the request is sent. Finish copies the final visual next to the design doc as
 `docs/<topic>-visual.html`.
 
+The button at the end of the header changes the theme: system, light, or dark. Every grill uses
+the same theme.
+
 **Finish grill** asks once, then sends everything that is staged; the agent writes the design
-doc to the path shown at the top of the page (default `docs/<topic>-design.md` in your
+doc to the path shown beside the topic (default `docs/<topic>-design.md` in your
 project) and stops.
 
 To pick up an unfinished grill, in the same project:

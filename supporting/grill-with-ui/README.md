@@ -30,7 +30,7 @@ The `*.e2e.ts` files need Playwright with its own Chromium. Run each one with `b
 
 ## Design system
 
-The files are in `page/`. `ui.css` holds the tokens and the look, `ui.ts` holds the components as functions that return HTML, and `fonts/` holds Inter and IBM Plex Mono (SIL OFL 1.1). The server puts them in `page.html` in place of `<!-- grill-ui -->`, fonts included, so the page makes no other request. `store.ts` holds the state and what is staged, `views.ts` makes the parts of the page from the store, and `page.ts` draws them and handles the clicks and keys. `morph.ts` changes only the nodes that differ, so an update from the agent keeps your focus, text selection, and scroll position. The Paper file "Grill UI" has the same components and token names on its page "Design system". Paper has no theme modes, so there each color token has a `-light` and a `-dark` version, and each component has a `theme` prop. A `compact` prop does the work of the container queries.
+The files are in `page/`. `ui.css` holds the tokens and the look, `ui.ts` holds the components as functions that return HTML, and `fonts/` holds Inter, Newsreader and JetBrains Mono (SIL OFL 1.1), with only the characters and weights that the page uses. The server puts them in `page.html` in place of `<!-- grill-ui -->`, fonts included, so the page makes no other request. `store.ts` holds the state and what is staged, `views.ts` makes the parts of the page from the store, and `page.ts` draws them and handles the clicks and keys. `morph.ts` changes only the nodes that differ, so an update from the agent keeps your focus, text selection, and scroll position. The Paper file "Grill UI" has the same components and token names on its page "Design system". Paper has no theme modes, so there each color token has a `-light` and a `-dark` version, and each component has a `theme` prop. A `compact` prop does the work of the container queries.
 
 To see each component in each state, write the gallery and open `states.html`:
 
@@ -38,11 +38,11 @@ To see each component in each state, write the gallery and open `states.html`:
 bun supporting/grill-with-ui/ui-gallery.ts <folder>
 ```
 
-`ui.e2e.ts` opens the gallery at 5 widths in the 2 themes. It checks contrast, sideways scroll, target size, names, the keyboard, larger text, and reduced motion.
+The page has 3 layouts: 1 column below 768 px, the list beside the question from 768 px, and the discussion beside both from 1200 px. `ui.e2e.ts` opens the gallery at 5 widths in the 2 themes. It checks contrast, sideways scroll, target size, names, the keyboard, larger text, and reduced motion.
 
 ## Differences from upstream
 
 - `new --rules` is required. With `mattpocock`, the grill follows the `grilling` and `domain-modeling` skills, and keeps the glossary and the ADRs. These are the 2 skills that Matt Pocock's `grill-with-docs` calls. An agent cannot call `grill-with-docs` itself, because only a user can start it. With `standalone`, the grill writes only the design doc, as upstream does.
-- The page is new, and it is built on the design system: 1 document in place of a list, a card, and a side panel. The data, the actions, and the server routes are the same.
+- The page is new, and it is built on the design system. Like upstream, it has a list, 1 question, and a discussion beside it. The options are a table with a column for each rating, the look follows a DESIGN.md of Perplexity (a serif for the question, a sans for the controls, and 1 graphite action), with 5 state colors added, and the list shows new replies. The data, the actions, and the server routes are the same.
 - `patch --ack N` records what a send says, so the agent writes only replies and new questions. The page shows the agent as working from the unacknowledged send, without a separate patch.
 - The files in `kit/` give the visual its look, interactions, and diagram layout. The server puts them in place of `<!-- grill-kit -->`, and `export` writes the standalone file.
