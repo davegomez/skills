@@ -65,7 +65,7 @@ The skill keeps no backup. A dropped note is deleted for good.
 
 ## Development
 
-`supporting/` holds the test cases, the eval harness, and the history of each skill. An install does not copy it. [`supporting/be-ambitious/README.md`](supporting/be-ambitious/README.md) tells how to change and check `be-ambitious`.
+`supporting/` holds the test cases, the eval harness, and the history of each skill. An install does not copy it. These files tell how to change and check a skill: [`be-ambitious`](supporting/be-ambitious/README.md), [`grill-with-ui`](supporting/grill-with-ui/README.md), and [`memory-triage`](supporting/memory-triage/README.md).
 
 ## License
 
