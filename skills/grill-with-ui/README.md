@@ -7,11 +7,11 @@ any single one in its own thread without losing the rest of the session, and pre
 button, **Send to Agent**, to ship everything you staged as a single turn. At the end the
 agent writes an exhaustive design doc for the topic.
 
-Under the hood it is small on purpose: one Node script, one HTML page with its design system and a small visual kit, no dependencies,
-no build step. The agent owns `state.json` and changes it only through
-`node server.mjs patch`, sending just what changed as a small JSON patch that the script
-merges, validates, and writes atomically; a whole-file rewrite would put the entire state
-(60 KB by the end of a long grill) into the agent's context on every turn. The page appends
+Under the hood it is small on purpose: TypeScript that runs as it is, one HTML page with its
+design system and a small visual kit, no dependencies, no build step. The agent owns
+`state.json` and changes it only through `sh grill.sh patch`, sending just what changed as a
+small JSON patch that the script merges, validates, and writes atomically; a whole-file rewrite would put
+the entire state (60 KB by the end of a long grill) into the agent's context on every turn. The page appends
 one line per Send to `events.jsonl`; the server that serves the page is also the process
 whose output a persistent Monitor delivers to the agent. In wait mode the agent must keep
 its foreground listener active; a page server alone cannot wake an ended agent turn.
@@ -19,10 +19,11 @@ Submissions made while the agent is not listening remain queued for resume.
 
 ## Install
 
-The skill is a plain [Agent Skills](https://agentskills.io) folder (`SKILL.md` plus one
-script and one page), so it installs the same way everywhere: put this folder where your
+The skill is a plain [Agent Skills](https://agentskills.io) folder (`SKILL.md` plus
+its scripts and one page), so it installs the same way everywhere: put this folder where your
 agent looks for skills, under the name `grill-with-ui`. A symlink keeps `git pull` as the
-update path; copying the folder works too. Node 20 or newer is the only requirement.
+update path; copying the folder works too. [Bun](https://bun.sh) is the only
+requirement, and Node 24 or newer works in its place.
 
 ```sh
 git clone https://github.com/davegomez/skills ~/Projects/davegomez-skills
@@ -50,7 +51,7 @@ description names the phrase "grill with ui", so plain language works on every a
 
 What the agent needs at run time:
 
-- **A shell tool and Node 20+.** Claude Code is woken per Send by its persistent Monitor
+- **A shell tool, and Bun or Node 24+.** Claude Code is woken per Send by its persistent Monitor
   tool. Agents without one use **wait mode**: `serve --detach` starts the page server,
   and a foreground `wait` loop receives sends. Follow [Wait mode](wait-mode.md)
   for startup, harness fallback, and turn-boundary requirements.
@@ -161,26 +162,31 @@ Session state lives outside your repo, so there is nothing to gitignore:
 `<project-key>` is the git common root of the project with slashes turned into dashes, so
 every worktree of a repo sees the same sessions; outside git it is the working directory.
 
-In this folder: `server.mjs` (the server and CLI), `page.html` (the page), `ui.css`,
-`ui.js` and `fonts/` (the look and the components of the page, inlined by the server), `visual-kit.css` and
-`visual-kit.js` (the look, interactions and diagram layout of a visual, inlined by the server),
+In this folder: `grill.sh` (starts the CLI in Bun or Node), `server.ts` (the CLI) with `lib/`
+(sessions, patches, validation, the server), `page/` (the page: its state, views, components, styles and fonts, inlined by the server), `kit/`
+(the look, interactions and diagram layout of a visual, inlined by the server),
 `visual-brief.md` (how the visual is drawn), and `SKILL.md` with `mattpocock.md`, `standalone.md`,
 `visualize.md`, `wait-mode.md` and `finish.md` (the prompt the agent follows).
 
 ## Server commands
 
+`grill.sh` runs `server.ts` in Bun, or in Node 24 or newer when Bun is not installed. It starts Bun
+without the `.env` and the `bunfig.toml` of your project, because a `preload` there is code that
+Bun would run. Node prints an ExperimentalWarning on stderr when it serves the page or exports a
+visual. It is harmless.
+
 ```
-node server.mjs new      --rules mattpocock|standalone --topic T [--intent I] [--doc P]
+sh grill.sh new      --rules mattpocock|standalone --topic T [--intent I] [--doc P]
                                                           create a session, print its folder
-node server.mjs serve    --session DIR [--port N] [--host ADDR | --lan] [--open | --open-command P] [--detach]
+sh grill.sh serve    --session DIR [--port N] [--host ADDR | --lan] [--open | --open-command P] [--detach]
                                                           serve the page; print one line per Send
                                                           (--detach: in the background, output in serve.log)
-node server.mjs sessions [--all]                               list this project's sessions
-node server.mjs pending  --session DIR                         print sends past agent.handled
-node server.mjs wait     --session DIR [--after N] [--timeout S]  block until the next send (exit 3 on timeout)
-node server.mjs url      --session DIR [--timeout S] [--all]   print the running server's url (--all adds the LAN URL)
-node server.mjs patch    --session DIR [--file P] [--ack N]    apply a JSON patch (stdin or P) to state.json
-node server.mjs export   --session DIR --to PATH               write the visual as one standalone file
+sh grill.sh sessions [--all]                               list this project's sessions
+sh grill.sh pending  --session DIR                         print sends past agent.handled
+sh grill.sh wait     --session DIR [--after N] [--timeout S]  block until the next send (exit 3 on timeout)
+sh grill.sh url      --session DIR [--timeout S] [--all]   print the running server's url (--all adds the LAN URL)
+sh grill.sh patch    --session DIR [--file P] [--ack N]    apply a JSON patch (stdin or P) to state.json
+sh grill.sh export   --session DIR --to PATH               write the visual as one standalone file
 ```
 
 Loopback is the default. Pass `--lan` when you answer from a second machine on the
