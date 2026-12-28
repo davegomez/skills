@@ -112,7 +112,7 @@ try {
     });
   await page.locator('#q1-A').click();
   await bar('send').click();
-  await page.locator('#q1 [data-state="sent"] .g-spin').waitFor();
+  await page.locator('#q1 [data-state="sent"] .g-icon-sent').waitFor();
 
   // The agent publishes the answer, next question, acknowledgement, and stale flag together.
   // There is intentionally no new HTML file or visual version.

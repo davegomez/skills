@@ -252,7 +252,14 @@ test('Message: only a staged message can be removed', () => {
     }),
     /data-act="remove" data-i="0"/,
   );
-  assert.match(ui.Message({ who: 'You', state: 'sent', html: 'x' }), /g-spin/);
+  // Sent is not work in progress, so its icon does not move.
+  for (const sent of [
+    ui.Message({ who: 'You', state: 'sent', html: 'x' }),
+    ui.StateLabel({ state: 'sent' }),
+  ]) {
+    assert.match(sent, /g-icon-sent/);
+    assert.doesNotMatch(sent, /g-spin/);
+  }
   assert.ok(
     !ui.Message({ who: 'Agent', time: '14:32', html: 'x' }).includes('Remove'),
   );

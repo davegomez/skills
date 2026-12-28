@@ -44,6 +44,7 @@ const PATHS = {
   alert: 'M8 2.5l6 11H2zM8 6.5v3.2M8 11.4v.4',
   plus: 'M8 3.5v9M3.5 8h9',
   minus: 'M3.5 8h9',
+  sent: 'M8 13V3.5M4 7.5l4-4 4 4',
   book: 'M8 4.2C6.6 3.2 4.6 2.9 2 3v9.4c2.6-.1 4.6.2 6 1.1 1.4-.9 3.4-1.2 6-1.1V3c-2.6-.1-4.6.2-6 1.2zM8 4.2v9.3',
   visual: 'M2 2.5h4.5V7H2zM9.5 9H14v4.5H9.5zM6.5 4.8h5.2V9',
   back: 'M6.5 3.5L2 8l4.5 4.5M2 8h12',
@@ -163,7 +164,7 @@ export const StateLabel = ({
     ? h(
         'span',
         { class: 'g-state' },
-        state === 'sent' ? Spin() : Icon('check'),
+        Icon(state === 'sent' ? 'sent' : 'check'),
         h('b', {}, MARKS[state]),
         state === 'staged' && data && TextLink({ label: 'Clear', about, data }),
       )
@@ -510,7 +511,7 @@ export const Message = ({ who, time, state, html, data }: MessageProps) =>
     h(
       'p',
       { class: 'g-who' },
-      state === 'sent' && Spin(),
+      state === 'sent' && Icon('sent'),
       h('b', {}, esc(who)),
       h('span', {}, esc(` ${time || state || ''}`)),
       state === 'staged' &&
