@@ -127,11 +127,47 @@ try {
     'a broken spec says so on the page',
   );
   await shot('kit-diagrams.png');
+  // A flow goes down when it does not fit, and the page scrolls down to it. It follows a new width.
+  const flowSize = () =>
+    page
+      .locator('figure.diagram')
+      .first()
+      .evaluate((figure) => {
+        const { width, height } = figure
+          .querySelector('svg')
+          .getBoundingClientRect();
+        const root = document.documentElement;
+        return {
+          isDown: height > width,
+          isInside: figure.scrollWidth <= figure.clientWidth,
+          scrolls: root.scrollHeight > innerHeight,
+        };
+      });
+  const isDown = (wanted) =>
+    page.waitForFunction((down) => {
+      const svg = document.querySelector('figure.diagram svg');
+      const { width, height } = svg.getBoundingClientRect();
+      return height > width === down;
+    }, wanted);
+  await page.setViewportSize({ width: 700, height: 500 });
+  await isDown(true);
+  assert.deepEqual(await flowSize(), {
+    isDown: true,
+    isInside: true,
+    scrolls: true,
+  });
+  await page.mouse.move(300, 300);
+  await page.mouse.wheel(0, 200);
+  await page.waitForFunction(() => scrollY > 0);
+  await shot('kit-diagrams-narrow.png');
+  await page.setViewportSize({ width: 1900, height: 800 });
+  await isDown(false);
+  assert.equal((await flowSize()).isInside, true);
   await page.emulateMedia({ colorScheme: 'dark' });
   await shot('kit-diagrams-dark.png');
   assert.deepEqual(errors, []);
   console.log(
-    'visual kit e2e: passed (views, toggle, dialog, toast, assumed marks, flow, sequence, error message, sandboxed)',
+    'visual kit e2e: passed (views, toggle, dialog, toast, assumed marks, flow, flow in a narrow window, sequence, error message, sandboxed)',
   );
 } finally {
   await browser?.close();

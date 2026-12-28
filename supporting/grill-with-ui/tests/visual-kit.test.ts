@@ -68,6 +68,65 @@ test('flow: each edge goes forward, and no two nodes overlap', () => {
   }
 });
 
+const sizeOf = (svg: string) =>
+  /width="([\d.]+)" height="([\d.]+)"/.exec(svg)!.slice(1).map(Number) as [
+    number,
+    number,
+  ];
+
+test('draw: a flow that is wider than the room goes down, also when it asks for right', () => {
+  const chain = {
+    nodes: nodes('a', 'b', 'c', 'd', 'e'),
+    edges: [
+      ['a', 'b', 'one'],
+      ['b', 'c', 'two'],
+      ['c', 'd', 'three'],
+      ['d', 'e', 'four'],
+    ],
+  };
+  const [across] = sizeOf(draw('flow', chain));
+  for (const dir of [undefined, 'right'] as const) {
+    const spec = { ...chain, dir };
+    assert.equal(sizeOf(draw('flow', spec, across))[0], across, 'it fits');
+    const [width, height] = sizeOf(draw('flow', spec, across - 1));
+    assert.ok(width < across && height > width, `${width} x ${height}`);
+  }
+});
+
+test('draw: a flow stays across when the way down is not narrower', () => {
+  const fan = {
+    nodes: nodes('a', 'b', 'c', 'd', 'e', 'f', 'g'),
+    edges: ['b', 'c', 'd', 'e', 'f', 'g'].map((to) => ['a', to]),
+  };
+  assert.deepEqual(sizeOf(draw('flow', fan, 100)), sizeOf(draw('flow', fan)));
+});
+
+test('flow: the way down has space for its longest label', () => {
+  const label = 'a label that is much longer than the 2 small boxes';
+  const g = flow({
+    dir: 'down',
+    nodes: nodes('a', 'b'),
+    edges: [['a', 'b', label]],
+  });
+  assert.ok(g.width >= label.length * 6);
+});
+
+test('flow: across, the longest label fits between 2 boxes', () => {
+  const label = 'a label that is much longer than the space';
+  const g = flow({ nodes: nodes('a', 'b'), edges: [['a', 'b', label]] });
+  assert.ok(at(g, 'b').x - at(g, 'a').x - at(g, 'a').w >= label.length * 6);
+});
+
+test('flow: the arrow into a box does not touch its assumed tag', () => {
+  const g = flow({
+    dir: 'down',
+    nodes: [{ id: 'a' }, { id: 'b', assumed: 'Q12' }],
+    edges: [['a', 'b']],
+  });
+  const tag = 'assumed · Q12'.length * 6; // it ends at the right side of the box
+  assert.ok(at(g, 'b').w / 2 - tag >= 8);
+});
+
 test('flow: cycles, self loops and unconnected nodes still lay out, and the arrow keeps its direction', () => {
   const g = flow({
     nodes: nodes('a', 'b', 'c', 'alone'),

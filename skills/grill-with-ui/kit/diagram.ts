@@ -81,12 +81,17 @@ function wrap(text: string, max: number) {
   return lines;
 }
 
+const tagOf = (assumed: string) => `assumed · ${assumed}`;
+
 // ---- the layout of a flow ----
 function nodeOf(spec: NodeSpec): FlowNode {
   const lines = wrap(String(spec.label ?? spec.id), 26);
   const notes = wrap(String(spec.note ?? ''), 34);
+  // The assumed tag is above the right half of the box, and an arrow comes in at the middle.
+  const tag = spec.assumed ? tagOf(spec.assumed).length * 6.2 + 10 : 0;
   const w = Math.max(
     90,
+    2 * tag,
     ...lines.map((l) => l.length * 8 + 32),
     ...notes.map((l) => l.length * 6.6 + 32),
   );
@@ -165,14 +170,15 @@ function sortLayers(layers: Slot[][], links: Link[]) {
 }
 
 /** Gives each slot its position. "main" goes along the layers, and "side" goes along one layer. */
-function place(layers: Slot[][], isAcross: boolean) {
+function place(layers: Slot[][], isAcross: boolean, widestLabel: number) {
   const [main, side, depth, breadth] = isAcross
     ? (['x', 'y', 'w', 'h'] as const)
     : (['y', 'x', 'h', 'w'] as const);
   const lengthOf = (layer: Slot[]) =>
     sum(layer.map((slot) => slot[breadth] + GAP)) - GAP;
-  const longest = Math.max(0, ...layers.map(lengthOf));
-  const between = isAcross ? 110 : 70;
+  // On the way down, a label needs width like a box. Across, it needs space between 2 layers.
+  const longest = Math.max(isAcross ? 0 : widestLabel, ...layers.map(lengthOf));
+  const between = isAcross ? Math.max(110, widestLabel + 30) : 70;
   let position = PAD;
   for (const layer of layers) {
     const deepest = Math.max(...layer.map((slot) => slot[depth]));
@@ -234,7 +240,8 @@ export function flow(spec: FlowSpec) {
     });
   const layers = layersOf(nodes, links, isAcross);
   sortLayers(layers, links);
-  const size = place(layers, isAcross);
+  const labels = edges.map(({ label }) => String(label ?? '').length * 6.6);
+  const size = place(layers, isAcross, Math.max(0, ...labels));
   connect(links, isAcross);
   for (const edge of edges.filter((e) => e.isLoop)) {
     const { x, y, w } = ids.get(edge.from)!;
@@ -290,7 +297,7 @@ const box = (x: number, y: number, w: number, h: number, assumed?: string) =>
 const line = (path: string, assumed?: string) =>
   `<path class="d-line${assumed ? ' assumed' : ''}" d="${path}" marker-end="url(#kit-arrow)"/>`;
 const assumption = (x: number, y: number, assumed?: string, anchor?: Anchor) =>
-  assumed ? text(x, y, `assumed · ${assumed}`, 'd-assumed', anchor) : '';
+  assumed ? text(x, y, tagOf(assumed), 'd-assumed', anchor) : '';
 
 function curve(points: Point[], isAcross: boolean) {
   const parts = points.slice(1).map(([x, y], i) => {
@@ -379,9 +386,21 @@ function svg(
   return `<svg ${size} role="img" aria-label="${esc(name)}">${ARROW}${body}</svg>`;
 }
 
-export function draw(kind: string, spec: FlowSpec | SequenceSpec) {
+/** A flow that is wider than the room goes down, because a page scrolls down more easily than sideways. */
+function flowIn(spec: FlowSpec, room: number) {
+  const layout = flow(spec);
+  if (!layout.isAcross || layout.width <= room) return layout;
+  const down = flow({ ...spec, dir: 'down' });
+  return down.width < layout.width ? down : layout;
+}
+
+export function draw(
+  kind: string,
+  spec: FlowSpec | SequenceSpec,
+  room = Number.POSITIVE_INFINITY,
+) {
   if (kind === 'flow') {
-    const layout = flow(spec as FlowSpec);
+    const layout = flowIn(spec as FlowSpec, room);
     return svg(
       spec.title,
       layout.nodes,

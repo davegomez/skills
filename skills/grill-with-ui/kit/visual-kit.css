@@ -311,6 +311,7 @@ code {
 }
 .diagram svg {
   display: block;
+  margin-inline: auto;
   max-width: none;
   font: 14px var(--font);
 }
@@ -322,7 +323,8 @@ code {
   fill: var(--muted-foreground);
   font-size: 12px;
 }
-.diagram .d-label {
+.diagram .d-label,
+.diagram .d-assumed {
   paint-order: stroke;
   stroke: var(--background);
   stroke-width: 5px;

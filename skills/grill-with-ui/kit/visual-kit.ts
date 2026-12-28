@@ -59,18 +59,31 @@ document.addEventListener('click', (event) => {
 
 function drawFigure(source: HTMLElement) {
   const figure = document.createElement('figure');
-  try {
-    figure.innerHTML = draw(
+  figure.className = 'diagram';
+  source.after(figure);
+  let drawn = '';
+  const render = () => {
+    const { paddingLeft, paddingRight } = getComputedStyle(figure);
+    const room =
+      figure.clientWidth -
+      Number.parseFloat(paddingLeft) -
+      Number.parseFloat(paddingRight);
+    const svg = draw(
       source.dataset.diagram ?? '',
       JSON.parse(source.textContent),
+      room > 0 ? room : undefined, // no room: the diagram is in a view that is not shown yet
     );
-    figure.className = 'diagram';
+    if (svg !== drawn) figure.innerHTML = svg;
+    drawn = svg;
+  };
+  try {
+    render();
+    new ResizeObserver(render).observe(figure);
   } catch (error) {
     figure.className = 'kit-error';
     figure.setAttribute('role', 'alert');
     figure.textContent = `This diagram could not be drawn: ${(error as Error).message}`;
   }
-  source.after(figure);
 }
 
 document.addEventListener('DOMContentLoaded', () => {

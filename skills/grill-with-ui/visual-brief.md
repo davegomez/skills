@@ -101,7 +101,8 @@ the topic; a file can hold several, each under a heading. Label the edges.
 </script></div>
 ```
 
-`flow` covers architecture, data flow, and state (`"dir": "down"` for tall ones); cycles are fine. A
+`flow` covers architecture, data flow, and state (`"dir": "down"` for tall ones); cycles are fine. A flow that is too wide for
+its place is drawn from top to bottom, so choose `right` or `down` for the meaning, not for the space. A
 mistake in the JSON shows as an error in the drawing. Draw inline SVG only for a picture neither
 kind can express.
 
