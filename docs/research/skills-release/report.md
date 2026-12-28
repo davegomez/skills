@@ -68,8 +68,8 @@ Read the official pages, npm metadata, annotated tag target, parser, discovery/a
 [4]: https://github.com/vercel-labs/skills/blob/5a6667828c196eb777dd1dc55189464b6f08a333/src/cli.ts#L352-L499
 [5]: https://api.github.com/repos/davegomez/skills
 [6]: https://github.com/vercel-labs/skills/blob/5a6667828c196eb777dd1dc55189464b6f08a333/src/sources/blob.ts#L306-L328
-[7]: https://github.com/davegomez/skills/blob/96ed56d0b4cb9c4e1971cd975bfff8a0c213dd3a/skills/ios-architecture/SKILL.md#L1-L6
-[8]: https://github.com/davegomez/skills/blob/96ed56d0b4cb9c4e1971cd975bfff8a0c213dd3a/skills/rust-architecture/SKILL.md#L1-L6
+[7]: https://github.com/davegomez/internal-skills/blob/96ed56d0b4cb9c4e1971cd975bfff8a0c213dd3a/skills/ios-architecture/SKILL.md#L1-L6
+[8]: https://github.com/davegomez/internal-skills/blob/96ed56d0b4cb9c4e1971cd975bfff8a0c213dd3a/skills/rust-architecture/SKILL.md#L1-L6
 [9]: https://github.com/vercel-labs/skills/blob/5a6667828c196eb777dd1dc55189464b6f08a333/src/commands/add/add.ts#L380-L409
 [10]: https://github.com/vercel-labs/skills/blob/5a6667828c196eb777dd1dc55189464b6f08a333/docs/commands.md
 [11]: https://github.com/vercel-labs/skills/blob/5a6667828c196eb777dd1dc55189464b6f08a333/src/sources/parser.ts#L380-L575
