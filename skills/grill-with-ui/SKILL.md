@@ -8,7 +8,7 @@ description: Grilling interview about a design or plan, held on a local browser 
 Interview the user relentlessly about a topic on a local web page, then write the design doc
 their answers settle.
 
-`$SKILL` is the folder holding this file. Every command is `node $SKILL/server.mjs <command>`.
+`$SKILL` is the folder holding this file. Every command is `sh $SKILL/grill.sh <command>`.
 A session folder holds the grill:
 
 - `state.json` is yours: questions, recommendations, thread replies, statuses. The page polls it.
@@ -35,7 +35,7 @@ whole-file write would put all of it in your context on every send; a patch carr
 changed.
 
 ```sh
-node $SKILL/server.mjs patch --session <session> <<'GRILL_PATCH'
+sh $SKILL/grill.sh patch --session <session> <<'GRILL_PATCH'
 { …only what changed… }
 GRILL_PATCH
 ```
@@ -64,7 +64,7 @@ A send that answered Q2 and asked something in Q4's thread, closed with the repl
 question:
 
 ```sh
-node $SKILL/server.mjs patch --session <session> --ack 5 <<'GRILL_PATCH'
+sh $SKILL/grill.sh patch --session <session> --ack 5 <<'GRILL_PATCH'
 {
   "questions": [
     { "id": "q4", "thread": [
@@ -88,29 +88,29 @@ GRILL_PATCH
    available skills, the rules are `mattpocock`: read [`mattpocock.md`](mattpocock.md).
    Otherwise they are `standalone`: read [`standalone.md`](standalone.md).
 2. From the project directory run
-   `node $SKILL/server.mjs new --rules <rules> --topic "<topic>" --intent "<why>" --doc "<doc path>"`
+   `sh $SKILL/grill.sh new --rules <rules> --topic "<topic>" --intent "<why>" --doc "<doc path>"`
    and keep the `session` it prints. The intent is the user's goal in their words, 1-2 sentences; it
    tells several open grills apart on the page. Omit it when the topic came as a bare phrase.
    The doc path defaults to `docs/<slug-of-topic>-design.md` under the project root.
 3. Patch in round 1 (see [Interview method](#interview-method)), with any `terms`, and
    `"agent": { "status": "waiting" }`.
 4. Open a persistent Monitor (`persistent: true`, description `grill page: <topic>`) on
-   `node $SKILL/server.mjs serve --session <session> --open`. `--open` opens the page in the
+   `sh $SKILL/grill.sh serve --session <session> --open`. `--open` opens the page in the
    user's browser, best effort.
    When the user will answer from a second machine, replace `--open` with `--lan`. The LAN URL
    it adds carries an access token, so it goes only to the user.
-5. Run `node $SKILL/server.mjs url --session <session>` (add `--all` with `--lan`).
+5. Run `sh $SKILL/grill.sh url --session <session>` (add `--all` with `--lan`).
 6. Print one line: the URL (with `--lan` both, tokens included), how many questions wait, and
    the doc path, which the user can change by typing in the terminal. Return to listening.
 
 ## Resume
 
-1. From the project directory run `node $SKILL/server.mjs sessions`: one JSON line per
+1. From the project directory run `sh $SKILL/grill.sh sessions`: one JSON line per
    unfinished session, newest first. One: take it. Several: list them (topic, intent, created,
    open/answered counts) and ask which. None: say so and stop.
 2. Read `<session>/state.json` once to load the grill, then the rules file its `rules` names
    (`standalone.md` when absent). If you had to fall back to `standalone`, patch `rules`.
-3. Run `node $SKILL/server.mjs pending --session <session>`. Each line is a Send made while
+3. Run `sh $SKILL/grill.sh pending --session <session>`. Each line is a Send made while
    nobody was listening. Apply them all in order as in [Handling a send](#handling-a-send),
    with one next round and one closing patch, `--ack <last seq>`.
 4. Continue with Start steps 4-6, leaving out `--open`: the server reuses its last port, so a

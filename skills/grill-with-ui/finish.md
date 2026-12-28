@@ -29,7 +29,7 @@ On a `finish` action, or when the user says finish in the terminal.
      An inline draw happens now, before step 3. For a background draw, do step 3 without the
      visual, return to listening, and export when it lands.
 3. **Export and close.** Run
-   `node $SKILL/server.mjs export --session <session> --to <folder of the doc>/<slug>-visual.html`,
+   `sh $SKILL/grill.sh export --session <session> --to <folder of the doc>/<slug>-visual.html`,
    where the doc is `<slug>-design.md`; it writes a file that stands alone. Patch
    `"finished": { "doc": "…", "visual": "…" }`. After a page Finish this is the send's closing
    patch, so it takes `--ack <seq>` and your part of the other actions. The page then shows its
