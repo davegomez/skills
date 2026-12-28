@@ -7,6 +7,7 @@ Agent skills for Claude Code, Codex, Cursor, and other agents that the [`skills`
 | Skill | What it does |
 |---|---|
 | [`be-ambitious`](skills/be-ambitious/SKILL.md) | Rewrites a task or prompt to aim higher in altitude, depth, and range, with an outside judge that checks the result. |
+| [`grill-with-ui`](skills/grill-with-ui/README.md) | Holds a grilling interview about a design or plan on a local browser page, then writes the design doc. |
 | [`memory-triage`](skills/memory-triage/SKILL.md) | Sorts the notes of a Claude Code auto memory store with a script, so that Claude examines only the doubtful notes and you approve each change from 1 table. |
 | [`react-testing-library`](skills/react-testing-library/SKILL.md) | Writes and reviews React and React Native component tests with Testing Library, with every rule tied to a source. |
 
@@ -14,6 +15,7 @@ Agent skills for Claude Code, Codex, Cursor, and other agents that the [`skills`
 
 ```sh
 npx skills add davegomez/skills --skill be-ambitious
+npx skills add davegomez/skills --skill grill-with-ui
 npx skills add davegomez/skills --skill memory-triage
 npx skills add davegomez/skills --skill react-testing-library
 ```
@@ -35,6 +37,20 @@ The skill does not do the task. You read the prompt and decide what to run. Each
 
 The method comes from Felix Rieseberg, [How to be more ambitious](https://felixrieseberg.com/how-to-be-more-ambitious-a-tutorial-for-humans-with-models/).
 
+## Use `grill-with-ui`
+
+It needs [Bun](https://bun.sh), or Node 24 or later, and no other package. Give it the topic:
+
+```text
+/grill-with-ui the offline mode of the app
+```
+
+The agent opens a local page with its questions, the options, and a recommendation for each one. You answer in any order, then send all the answers in 1 turn. At the end, the agent writes a design doc in your project.
+
+When the `grilling` and `domain-modeling` skills from [`mattpocock/skills`](https://github.com/mattpocock/skills) are installed, the grill follows them. The [`grill-with-ui` README](skills/grill-with-ui/README.md) has the full instructions.
+
+The skill comes from [`jasonku09/grill-with-ui`](https://github.com/jasonku09/grill-with-ui).
+
 ## Use `memory-triage`
 
 In Claude Code, the skill runs only when you invoke it. Invoke it in the repository whose auto memory you want to review:
@@ -53,4 +69,4 @@ The skill keeps no backup. A dropped note is deleted for good.
 
 ## License
 
-[GNU Affero General Public License v3.0](LICENSE).
+[GNU Affero General Public License v3.0](LICENSE), except `grill-with-ui`, which keeps the [MIT License](skills/grill-with-ui/LICENSE) of its original.

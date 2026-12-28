@@ -19,8 +19,14 @@ Submissions made while the agent is not listening remain queued for resume.
 
 ## Install
 
+```sh
+npx skills add davegomez/skills --skill grill-with-ui
+```
+
+Add `-g` to install it for all your projects. `npx skills update grill-with-ui` gets a new version.
+
 The skill is a plain [Agent Skills](https://agentskills.io) folder (`SKILL.md` plus
-its scripts and one page), so it installs the same way everywhere: put this folder where your
+its scripts and one page), so you can also install it by hand: put this folder where your
 agent looks for skills, under the name `grill-with-ui`. A symlink keeps `git pull` as the
 update path; copying the folder works too. [Bun](https://bun.sh) is the only
 requirement, and Node 24 or newer works in its place.
