@@ -1,0 +1,437 @@
+// End-to-end check of page.html against a real `serve`. Needs Playwright with Chromium:
+//   PLAYWRIGHT_PKG=/path/to/node_modules/@playwright/test/index.mjs node page.e2e.mjs
+// or, with @playwright/test installed next to this repo, just `node page.e2e.mjs`.
+import { spawn, execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { networkInterfaces, tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import assert from "node:assert/strict";
+
+const { chromium } = await import(process.env.PLAYWRIGHT_PKG || "@playwright/test");
+const here = dirname(fileURLToPath(import.meta.url));
+const SERVER = join(here, "../../../skills/grill-with-ui", "server.mjs");
+const home = mkdtempSync(join(tmpdir(), "grill-e2e-home-"));
+const env = { ...process.env, GRILL_HOME: home };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const { session } = JSON.parse(execFileSync(process.execPath, [SERVER, "new", "--rules", "standalone", "--topic", "E2E topic", "--doc", "docs/e2e-design.md"], { encoding: "utf8", env, cwd: mkdtempSync(join(tmpdir(), "grill-e2e-proj-")) }));
+const stateFile = join(session, "state.json");
+const base = JSON.parse(readFileSync(stateFile, "utf8"));
+const now = new Date().toISOString();
+const fixture = () => ({
+  ...base,
+  agent: { status: "waiting", since: now, handled: 0 },
+  terms: [{ term: "Send", def: "One press of Send to Agent.", avoid: ["submit", "reply"] }],
+  questions: [
+    { id: "q1", round: 1, deps: [], title: "Root question", body: "Answered earlier. Retries go through `retry_queue`; see [the guide](https://example.com/guide), not [the visual](/visual) or [elsewhere](//evil.example).", options: [{ k: "A", text: "First" }, { k: "B", text: "Second" }], rec: { option: "A", why: "Because." }, status: "answered", durable: true, updated: false, answer: { kind: "option", option: "B" }, thread: [{ who: "user", text: "Why not B?", at: now }, { who: "agent", text: "B is fine too.", at: now }] },
+    { id: "q2", round: 2, deps: ["q1"], title: "Deferred one", body: "Parked.", options: [{ k: "A", text: "Yes" }], rec: { option: "A", why: "Sure." }, status: "deferred", durable: false, updated: false, thread: [] },
+    { id: "q3", round: 3, deps: ["q1"], title: "Current open question", body: "Pick one.", options: [{ k: "A", text: "Alpha" }, { k: "B", text: "Beta" }, { k: "C", text: "Gamma" }], rec: { option: "B", why: "Beta balances both." }, status: "open", durable: false, updated: true, thread: [] },
+    { id: "q4", round: 3, deps: ["q2"], title: "Free-text question", body: "No options here.", options: [], rec: { text: "Something short", why: "Keeps it simple." }, status: "open", durable: false, updated: false, thread: [] },
+  ],
+});
+const writeState = (s) => writeFileSync(stateFile, JSON.stringify(s, null, 2));
+writeState(fixture());
+
+function startServe() {
+  const child = spawn(process.execPath, [SERVER, "serve", "--session", session], { env, stdio: ["ignore", "pipe", "inherit"] });
+  process.on("exit", () => child.kill()); // also when a check throws outside the main flow
+  let buf = ""; const lines = []; const waiters = [];
+  child.stdout.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\n")) >= 0) { lines.push(buf.slice(0, i)); buf = buf.slice(i + 1); waiters.splice(0).forEach((w) => w()); } });
+  const nth = (n) => new Promise((res) => { const c = () => (lines.length >= n ? res(lines[n - 1]) : waiters.push(c)); c(); });
+  const stop = () => new Promise((res) => { if (child.exitCode !== null) return res(); child.on("exit", res); child.kill(); });
+  return { child, lines, nth, stop };
+}
+let srv = startServe();
+const ready = JSON.parse(await srv.nth(1));
+const url = ready.url;
+
+const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH });
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const errors = [];
+page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+page.on("pageerror", (e) => errors.push(String(e)));
+const results = [];
+const check = (name, ok, extra = "") => { results.push({ name, ok, extra }); if (!ok) console.log("FAIL", name, extra); };
+const evidence = process.env.GRILL_EVIDENCE_DIR;
+if (evidence) mkdirSync(evidence, { recursive: true });
+const capture = async (name) => { if (evidence) await page.screenshot({ path: join(evidence, name), fullPage: true }); };
+
+const act = (name, q) => page.locator('#page [data-act="' + name + '"]' + (q ? '[data-q="' + q + '"]' : ""));
+const bar = (name) => page.locator('#bar [data-act="' + name + '"]:visible');
+const section = (q) => page.locator("#" + q);
+const status = () => page.locator("#bar .g-bar-status p").first().textContent();
+const detail = () => page.locator("#bar .g-bar-status p").nth(1).textContent();
+const sendLabel = () => bar("send").textContent();
+const waitStatus = (text) => page.waitForFunction((t) => document.querySelector("#bar .g-bar-status").textContent.includes(t), text, { timeout: 9000 });
+const option = (q, k) => page.locator("#" + q + "-" + k);
+const optionState = (q, k) => section(q).locator(".g-option", { has: page.locator("#" + q + "-" + k) }).getAttribute("data-state");
+const events = () => readFileSync(join(session, "events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+const lastActions = async (n) => { for (let i = 0; i < 100 && !(events().length >= n); i++) await sleep(50); return events()[n - 1]; };
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// Safari does not focus a button that you click, so a check of the focus uses the keyboard.
+const focused = () => page.evaluate(() => { const a = document.activeElement; return a.id || a.dataset.act || a.tagName; });
+const at = () => new Date().toISOString();
+const has = async (locator, text) => (await locator.textContent()).includes(text);
+const setState = async (s, ready) => { writeState(s); if (ready) await page.waitForFunction(ready, null, { timeout: 6000 }); };
+writeFileSync(join(session, "events.jsonl"), "");
+
+let s;
+try {
+  // ---- first load: an old session with no levels, axes or ratings ----
+  await page.goto(url);
+  await section("q3").waitFor();
+  check("the topic is the h1, the tab has the topic", (await page.locator("h1:visible").textContent()) === "E2E topic" && (await page.title()) === "grill · E2E topic");
+  check("the result path is in the head", await has(page.locator(".g-doc-head"), "docs/e2e-design.md"));
+  check("old session: full questions, no level, no ratings, question order", same(await page.locator("#doc .g-question").evaluateAll((e) => e.map((x) => x.id)), ["q3", "q4"]) && await page.locator("#doc .g-link-term, #doc .g-ratings").count() === 0);
+  check("settled questions are rows: the answer, and Deferred", same(await page.locator(".g-decision").evaluateAll((e) => e.map((x) => x.id)), ["q1", "q2"]) && (await section("q1").locator("mark").textContent()) === "Second" && await has(section("q2"), "Deferred") && (await act("open", "q1").textContent()).startsWith("Change") && (await act("open", "q2").textContent()).startsWith("Answer"));
+  check("the recommendation has a flag and its reason", (await section("q3").locator(".g-flag-recommended").count()) === 1 && await has(section("q3"), "Why B: Beta balances both."));
+  check("dependencies and a new recommendation are named", await has(section("q3"), "After Q1") && await has(section("q3"), "New recommendation"));
+  check("the reading map lists each question and its state", same(await page.locator(".g-map a").evaluateAll((e) => e.map((x) => x.textContent)), ["Q1Decided", "Q2Deferred", "Q3Open", "Q4Open"]));
+  check("the map marks the first open question at the top of the page", (await page.locator(".g-map [aria-current]").getAttribute("href")) === "#q3");
+  check("the map gives the time that is left", await has(page.locator(".g-map"), "1 minute left to read"));
+  check("nothing staged: Send is disabled", await bar("send").isDisabled() && (await status()) === "Nothing staged" && /^Agent waiting for you · since /.test((await detail()).trim()));
+  check("the page makes no request to another file", same(await page.evaluate(() => performance.getEntriesByType("resource").map((r) => new URL(r.name).pathname).filter((p) => !["/state", "/listener"].includes(p))), []));
+  check("the fonts loaded from the page itself", await page.evaluate(async () => { await document.fonts.ready; return document.fonts.check('500 16px "Inter"') && [...document.fonts].some((f) => f.family.includes("Inter") && f.status === "loaded"); }));
+  const geo = await page.evaluate(() => { const r = document.getElementById("bar").getBoundingClientRect(); return { bottom: r.bottom, h: innerHeight, wide: document.documentElement.scrollWidth <= innerWidth }; });
+  check("the bar is at the bottom, no sideways scroll", Math.abs(geo.bottom - geo.h) < 2 && geo.wide, JSON.stringify(geo));
+  await capture("first-load.png");
+
+  s = fixture(); s.intent = "Decide how sessions remember a user"; delete s.rules; s.note = "I read `sync.ts`.";
+  await setState(s, () => document.title.includes("—"));
+  check("the intent and the note show", await has(page.locator(".g-doc-head"), "Decide how sessions remember a user. The result goes to") && (await page.title()) === "grill · E2E topic — Decide how sessions remember a user" && (await page.locator(".g-note code").textContent()) === "sync.ts");
+
+  check("an old session with no rules says nothing about them", !(await has(page.locator(".g-doc-head"), "glossary")));
+  s.rules = "mattpocock";
+  await setState(s, () => document.querySelector(".g-doc-head").textContent.includes("Settled terms"));
+  check("the head says that Matt's skills keep the glossary and the ADRs", await has(page.locator(".g-doc-head"), "Settled terms go to the glossary, and each decision that you approve becomes an ADR."));
+  s.rules = "standalone";
+  await setState(s, () => document.querySelector(".g-doc-head").textContent.includes("no glossary"));
+  check("the head says that a standalone grill writes only its document", await has(page.locator(".g-doc-head"), "This grill writes no glossary and no ADR."));
+
+  // ---- panels ----
+  await bar("terms").press("Enter");
+  check("terms: the word, the meaning and the words to avoid", await has(page.locator("#terms"), "Do not use: submit, reply") && (await bar("terms").count()) === 1);
+  await page.keyboard.press("Escape");
+  check("Escape closes a panel and gives the focus back", !(await page.locator("#terms").isVisible()) && (await focused()) === "terms");
+  const isDark = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor.match(/\d+/g).slice(0, 3).reduce((n, v) => n + Number(v), 0) < 384);
+  const theme = async (v) => { const r = page.waitForResponse((x) => x.url().endsWith("/theme")); await page.locator('#settings input[value="' + v + '"] + span').click(); return (await r).status(); };
+  await page.emulateMedia({ colorScheme: "dark" });
+  check("theme: system follows a dark OS", await isDark());
+  await bar("settings").click();
+  check("theme: light over a dark OS", (await theme("light")) === 200 && !(await isDark()));
+  await page.emulateMedia({ colorScheme: "light" });
+  check("theme: dark over a light OS", (await theme("dark")) === 200 && await isDark());
+  check("a click around the panel closes it", await (async () => { await page.mouse.click(20, 20); return !(await page.locator("#settings").isVisible()); })());
+  await page.reload(); await section("q3").waitFor();
+  check("theme: the choice survives a reload, and the server writes it", await isDark() && (await (await fetch(url)).text()).includes('data-theme="dark"'));
+  await bar("settings").click(); await theme("system"); await page.keyboard.press("Escape");
+
+  // ---- markdown, and a question opened from its row ----
+  await act("open", "q1").click();
+  check("Change opens the question and moves the focus to it", await section("q1").locator(".g-sheet").count() === 1 && (await focused()) === "q1-title");
+  check("the recorded answer is marked, and only absolute links are links", (await optionState("q1", "B")) === "decided" && await option("q1", "B").isChecked() && same(await section("q1").locator(".g-lead a").evaluateAll((e) => e.map((x) => x.getAttribute("href") + " " + x.target)), ["https://example.com/guide _blank"]) && (await section("q1").locator(".g-lead code").textContent()) === "retry_queue");
+  check("its discussion shows the messages", same(await section("q1").locator(".g-message").evaluateAll((e) => e.map((x) => x.querySelector(".g-who").textContent.split(" ")[0] + x.lastElementChild.textContent)), ["YouWhy not B?", "AgentB is fine too."]));
+  await option("q1", "A").click();
+  check("a change is staged and the old answer keeps its name", (await optionState("q1", "A")) === "staged" && await has(section("q1"), "Your decision now") && (await status()) === "1 staged: Q1 → A");
+  await act("clear", "q1").press("Enter");
+  check("Clear removes it, and the focus stays in the question", (await status()) === "Nothing staged" && (await optionState("q1", "B")) === "decided" && /^q1-/.test(await focused()), await focused());
+  await act("reopen", "q1").click();
+  check("reopen is staged", await has(section("q1").locator(".g-staged"), "Reopen this question") && (await status()) === "1 staged: Q1 reopened");
+  await act("clear", "q1").click(); await act("fold", "q1").click();
+  check("Close makes it a row again", await section("q1").evaluate((e) => e.className) === "g-decision");
+
+  // ---- staging ----
+  await option("q3", "B").click();
+  check("the recommended option stages an accept", (await status()) === "1 staged: Q3 → B" && (await sendLabel()) === "Send 1 to Agent" && await bar("send").isEnabled());
+  await page.locator("#q3-B").press("ArrowDown");
+  check("the arrow keys select, and the focus stays on the radio", (await optionState("q3", "C")) === "staged" && (await focused()) === "q3-C");
+  await act("defer", "q3").click();
+  check("defer replaces the answer", await has(section("q3").locator(".g-staged"), "Defer this question") && (await status()) === "1 staged: Q3 deferred" && !(await option("q3", "C").isChecked()));
+  await option("q3", "B").click();
+  await page.locator("#q3-own").fill("My own words");
+  check("typed text is not staged, and the page says so", (await sendLabel()) === "Send 1 to Agent" && await has(page.locator("#bar"), "The text on Q3 is not staged.") && await page.locator("#q3-own-note").isVisible());
+  await act("stage-text", "q3").press("Enter");
+  check("Stage text stages it as your answer", (await status()) === "1 staged: Q3 → text" && await has(section("q3"), "Your answer") && !(await option("q3", "B").isChecked()) && (await focused()) === "clear");
+  await act("clear", "q3").click();
+  check("Clear gives your text back", (await page.locator("#q3-own").inputValue()) === "My own words");
+  await page.locator("#q3-own").fill(""); await option("q3", "B").click();
+  check("a text question shows the suggestion of the agent", await has(section("q4").locator(".g-suggestion"), "Something short") && await has(section("q4").locator(".g-suggestion"), "Keeps it simple."));
+  await act("accept", "q4").click();
+  check("Accept stages the suggestion", (await status()) === "2 staged: Q3 → B · Q4 → text");
+  await act("clear", "q4").click();
+  await page.locator("#q4-own").fill("First line"); await page.locator("#q4-own").press("Enter"); await page.keyboard.type("second line");
+  check("Enter makes a new line", (await page.locator("#q4-own").inputValue()) === "First line\nsecond line");
+  await page.locator("#q4-own").press("ControlOrMeta+Enter");
+  check("the first Cmd+Enter only stages the text", (await status()) === "2 staged: Q3 → B · Q4 → text" && same(readFileSync(join(session, "events.jsonl"), "utf8"), ""));
+  await page.locator("#q3-thread").fill("Why not A?"); await act("add", "q3").click();
+  await page.locator("#q3-thread").fill("And C?"); await act("add", "q3").click();
+  check("messages are staged", (await status()) === "4 staged: Q3 → B, +2 messages · Q4 → text" && await section("q3").locator(".g-message").count() === 2);
+  await section("q3").locator('[data-act="remove"]').nth(1).press("Enter");
+  check("a staged message can be removed", (await status()) === "3 staged: Q3 → B, +1 message · Q4 → text" && (await focused()) === "q3-thread");
+  await page.locator("#q3-thread").fill("half a th");
+  await page.reload(); await section("q3").waitFor();
+  check("staging and typed text survive a reload", (await status()) === "4 staged: Q3 → B, +2 messages · Q4 → text" && (await page.locator("#q3-thread").inputValue()) === "half a th");
+  await page.locator("#q3-thread").fill("");
+
+  // ---- an update from the agent keeps the caret, the selection and the scroll position ----
+  await page.locator("#q3-thread").fill("I write this now"); await page.locator("#q3-thread").evaluate((e) => { e.setSelectionRange(2, 7); e.dataset.probe = "1"; });
+  const y = await page.evaluate(() => scrollY);
+  s.questions[2].thread = [{ who: "agent", text: "A note while you write.", at: at() }];
+  await setState(s, () => document.querySelector("#q3 .g-message")?.textContent.includes("A note while you write."));
+  check("the field keeps its text, caret and focus", await page.evaluate(() => { const e = document.activeElement; return e.id === "q3-thread" && e.value === "I write this now" && e.selectionStart === 2 && e.selectionEnd === 7; }));
+  check("the scroll position stays near the field", Math.abs(await page.evaluate(() => scrollY) - y) < 200);
+  await page.locator("#q3-thread").fill("");
+
+  // ---- send ----
+  await page.keyboard.press("Escape"); await page.locator("h1:visible").click();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  let ev = await lastActions(1);
+  check("Cmd+Enter sends the staged actions in one event", same(ev.actions, [{ q: "q3", type: "answer", kind: "accept", option: "B" }, { q: "q3", type: "thread", text: "Why not A?" }, { q: "q4", type: "answer", kind: "text", text: "First line\nsecond line" }]), JSON.stringify(ev.actions));
+  await waitStatus("Sent 3 to the agent");
+  check("sent answers and messages say so", (await optionState("q3", "B")) === "sent" && await has(section("q3").locator(".g-message").last(), "sent") && await has(section("q4"), "Sent") && /Agent working · \d+s/.test(await detail()));
+  check("one send at a time: Send, Finish and Visualize wait", await bar("send").isDisabled() && await bar("finish").isDisabled() && await bar("visual").isDisabled() && await act("explore", "q3").isDisabled());
+  await option("q3", "A").click();
+  check("you can stage while the agent works", (await status()) === "Sent 3 · 1 staged: Q3 → A" && await has(section("q3"), "Sent before") && await bar("send").isDisabled());
+  await act("clear", "q3").click();
+  await capture("sent.png");
+  s.agent = { status: "working", since: new Date(Date.now() - 6 * 60 * 1000).toISOString(), handled: 0 };
+  await setState(s, () => document.querySelector("#bar").textContent.includes("It is possible that it stopped"));
+  await option("q3", "C").click();
+  check("after 5 minutes you can send anyway", /has worked for 6m/.test(await detail()) && (await sendLabel()) === "Send 1 anyway" && await bar("send").isEnabled());
+  await act("clear", "q3").click();
+
+  // ---- the next round ----
+  s = fixture(); s.agent = { status: "waiting", since: at(), handled: 1 };
+  Object.assign(s.questions[2], { status: "answered", answer: { kind: "accept", option: "B" } }); Object.assign(s.questions[3], { status: "answered", answer: { kind: "text", text: "First line" } });
+  s.questions.push({ id: "q5", round: 4, deps: ["q3"], title: "Next one", body: "A new round.", options: [{ k: "A", text: "**Short.** And a long tail." }, { k: "B", text: "Two" }], rec: { option: "A", why: "Fast." }, status: "open", thread: [] });
+  await setState(s, () => !!document.getElementById("q5"));
+  check("a new round takes the page and the focus to it", (await focused()) === "round-title" && await page.evaluate(() => { const r = document.getElementById("round").getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight / 2; }));
+  check("4 settled rows fold to the last one", await page.locator(".g-decision").count() === 1 && (await act("all").textContent()) === "Read all 4 decisions");
+  await page.locator(".g-map a").first().click();
+  check("the map opens a folded row and goes to it", await page.locator(".g-decision").count() === 4 && (await focused()) === "q1-title");
+
+  // ---- explore ----
+  await act("explore", "q5").click();
+  ev = await lastActions(2); await section("q5").getByText("The agent writes the pros and cons").waitFor();
+  check("Explore deeper is its own event, at once", same(ev.actions, [{ q: "q5", type: "explore" }]) && await has(section("q5"), "The agent writes the pros and cons"));
+  s.agent.handled = 2; s.questions[4].explore = { at: at(), rows: [{ option: "A", pros: ["Fast"], cons: ["Risky"] }, { option: "B", pros: ["Safe"], cons: [] }] };
+  await setState(s, () => !!document.querySelector("#q5 .g-proscons"));
+  check("the pros and cons show, and you can explore again", await section("q5").locator(".g-proscons-row").count() === 2 && (await act("explore", "q5").textContent()).startsWith("Explore again"));
+
+  // ---- a long discussion ----
+  s.questions[4].thread = Array.from({ length: 9 }, (_, i) => ({ who: i % 2 ? "agent" : "user", text: "Message " + (i + 1), at: at() }));
+  await setState(s, () => document.querySelectorAll("#q5 .g-message").length === 6);
+  await act("older", "q5").click();
+  check("the last 6 messages show first, then all", await section("q5").locator(".g-message").count() === 9);
+
+  // ---- visual ----
+  await bar("visual").click();
+  ev = await lastActions(3); await waitStatus("Sent to the agent");
+  check("Visualize is its own event", same(ev.actions, [{ type: "visualize", subagent: true }]) && (await bar("visual").count()) === 1 && (await bar("visual").textContent()) === "Drawing" && await bar("visual").isDisabled());
+  const visualRequests = []; page.on("request", (r) => { if (r.url().includes("/visual")) visualRequests.push(new URL(r.url()).search); });
+  s.agent.handled = 3; s.visual = { kind: "prototype", version: 0, at: at(), drawing: { since: at(), seq: 3 }, thread: [] };
+  await setState(s, () => document.querySelector("#bar").textContent.includes("Agent waiting for you"));
+  await option("q5", "B").click();
+  check("the grill continues while the first version is drawn", await bar("send").isEnabled() && (await bar("visual").textContent()) === "Drawing" && visualRequests.length === 0);
+  await act("clear", "q5").click();
+  s.visual.drawing.since = new Date(Date.now() - 11 * 60 * 1000).toISOString();
+  await setState(s, () => document.querySelector("#bar").textContent.includes("The visual is not ready after 10 minutes"));
+  check("a stuck first draw can start again", await bar("visual").isEnabled() && (await bar("visual").textContent()) === "Visualize");
+  writeFileSync(join(session, "visual.html"), "<!doctype html><h1 id='v'>One</h1><div style='height:3000px'></div>");
+  s.visual = { kind: "prototype", version: 1, at: at(), note: "the first screen", thread: [] };
+  await setState(s, () => document.querySelector("#bar").textContent.includes("Open the visual"));
+  check("a ready visual does not open by itself", await page.locator("#page").isVisible() && await has(page.locator("#bar"), "The visual is ready"));
+  await bar("visual").click();
+  check("the visual, its strip and its feedback", (await page.frameLocator("#visual-frame").locator("#v").textContent()) === "One" && await has(page.locator("#visual-strip"), "the first screen") && !(await page.locator("#page").isVisible()) && (await bar("visual").textContent()) === "Back to questions" && same(visualRequests, ["?v=1"]));
+  await capture("visual.png");
+  await page.locator("#__visual-thread").fill("Make the list narrower"); await page.locator('#visual-talk [data-act="add"]').click();
+  await page.locator("#__visual-thread").fill("And the title larger");
+  check("feedback is counted, added or only typed", (await status()) === "2 staged: visual, +2 messages");
+  await bar("send").click();
+  ev = await lastActions(4);
+  check("Send carries the feedback", same(ev.actions, [{ type: "visual-feedback", text: "Make the list narrower", subagent: true }, { type: "visual-feedback", text: "And the title larger", subagent: true }]), JSON.stringify(ev.actions));
+  s.agent.handled = 4; s.visual.stale = true; s.visual.thread = [{ who: "user", text: "Make the list narrower", at: at() }];
+  await setState(s, () => document.querySelector("#visual-strip").textContent.includes("is older than your last decisions"));
+  await page.locator('#visual-strip [data-act="draw"]').click();
+  ev = await lastActions(5); await page.locator("#visual-strip").getByText("Drawing version 2").waitFor();
+  check("Draw it again requests a new version", same(ev.actions, [{ type: "visualize", subagent: true }]) && await has(page.locator("#visual-strip"), "Drawing version 2"));
+  s.agent.handled = 5; s.visual.drawing = { since: new Date(Date.now() - 11 * 60 * 1000).toISOString(), seq: 5 };
+  await setState(s, () => document.querySelector("#visual-strip").textContent.includes("The visual is not ready after 10 minutes."));
+  check("a stuck redraw keeps the old version on screen and can start again", await page.locator('#visual-strip [data-act="draw"]').isEnabled() && same(visualRequests, ["?v=1"]));
+  writeFileSync(join(session, "visual.html"), "<!doctype html><h1 id='v'>Two</h1>");
+  s.visual = { ...s.visual, version: 2, stale: false, drawing: null };
+  await setState(s, () => document.getElementById("visual-frame").getAttribute("src").includes("v=2"));
+  check("only a new version loads the frame again", (await page.frameLocator("#visual-frame").locator("#v").textContent()) === "Two" && same(visualRequests, ["?v=1", "?v=2"]));
+  await bar("visual").click();
+  check("Back to questions, and the version is in the bar", await page.locator("#page").isVisible() && (await bar("visual").textContent()) === "Visual · v2");
+
+  // ---- typed text goes with Send, a typed answer does not; a failed Send loses nothing ----
+  await page.locator("#q5-own").fill("Loose answer"); await page.locator("#q5-thread").fill("Typed, never added");
+  check("a typed message counts, a typed answer does not", (await status()) === "1 staged: Q5, +1 message. The text on Q5 is not staged." && await has(page.locator("#bar"), "Select Stage text to include it") && (await sendLabel()) === "Send 1 to Agent");
+  await capture("typed.png");
+  const reject = (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: false, error: "deliberate rejection" }) });
+  await page.route("**/send", reject);
+  await bar("send").click(); await waitStatus("The Send failed: deliberate rejection.");
+  check("a failed Send stages the message and offers a new try", (await sendLabel()) === "Send 1 again" && await section("q5").locator('[data-act="remove"]').count() === 1 && (await page.locator("#q5-thread").inputValue()) === "");
+  await page.reload(); await section("q5").waitFor();
+  check("and the message survives a reload", (await status()).startsWith("1 staged: Q5, +1 message"));
+  await page.unroute("**/send", reject);
+  await bar("send").click();
+  ev = await lastActions(6);
+  check("the event has the message and no answer", same(ev.actions, [{ q: "q5", type: "thread", text: "Typed, never added" }]) && (await page.locator("#q5-own").inputValue()) === "Loose answer");
+  await page.locator("#q5-own").fill("");
+
+  // ---- multiple choice ----
+  s.agent.handled = 6; s.questions.push({ id: "q6", round: 4, deps: [], title: "Which channels?", body: "Any mix.", multi: true, options: [{ k: "A", text: "Email" }, { k: "B", text: "SMS" }, { k: "C", text: "Push" }], rec: { options: ["A", "C"], why: "Both are free." }, status: "open", thread: [] },
+    { id: "q7", round: 4, deps: [], title: "Answered mix", body: "Done.", multi: true, options: [{ k: "A", text: "One" }, { k: "B", text: "Two" }, { k: "C", text: "Three" }], rec: { options: ["A"], why: "Fine." }, status: "answered", answer: { kind: "option", options: ["A", "B"] }, thread: [] });
+  await setState(s, () => !!document.getElementById("q6"));
+  check("multi: a hint, 2 flags and 1 reason", await has(section("q6"), "Select 1 or more") && await section("q6").locator(".g-flag-recommended").count() === 2 && await has(section("q6"), "Why A + C: Both are free."));
+  await option("q6", "A").click(); await option("q6", "B").click();
+  check("multi: 2 options staged", (await status()) === "1 staged: Q6 → A + B");
+  await section("q6").locator('[data-act="clear"][data-k="B"]').click();
+  check("multi: Clear removes 1 option", (await status()) === "1 staged: Q6 → A");
+  await option("q6", "A").click();
+  check("multi: an empty set stages nothing", (await status()) === "Nothing staged");
+  await act("accept", "q6").click();
+  if (await page.locator("#q7.g-decision").count() === 0) await act("all").click();
+  check("multi: a recorded set is one row", (await section("q7").locator("mark").textContent()) === "One + Two");
+  await act("open", "q7").click(); await option("q7", "C").click();
+  check("multi: a change starts from the recorded set", (await status()) === "2 staged: Q6 → A + C · Q7 → A + B + C");
+  await bar("send").click();
+  ev = await lastActions(7);
+  check("multi: the event has the sets", same(ev.actions, [{ q: "q6", type: "answer", kind: "accept", options: ["A", "C"] }, { q: "q7", type: "answer", kind: "option", options: ["A", "B", "C"] }]), JSON.stringify(ev.actions));
+
+  // ---- levels, ratings and quick checks ----
+  const R = (ux, correct, risk, cost) => ({ ux, correct, risk, cost });
+  const lq = (id, extra) => ({ id, round: 5, deps: [], title: "Levelled " + id, body: "The body of " + id, status: "open", thread: [], options: [{ k: "A", text: "**Alpha.** The rest.", ratings: R("good", "mixed", "poor", "na") }, { k: "B", text: "Beta" }], rec: { option: "A", why: "Its weakest point is risk." }, ...extra });
+  s = fixture(); s.agent = { status: "waiting", since: at(), handled: 7 };
+  s.questions.push(lq("q10", { level: "skim", levelReason: "low stakes" }), lq("q11", { level: "check", levelReason: "high stakes, clear answer" }), lq("q12", { level: "careful", levelReason: "high stakes, close call." }), lq("q13", { level: "yours", levelReason: "taste" }), lq("q14", { level: "skim", multi: true, rec: { options: ["A", "B"], why: "Both." } }), lq("q15", {}));
+  await setState(s, () => !!document.getElementById("q12"));
+  const order = () => page.locator("#round ~ section").evaluateAll((e) => e.map((x) => x.id));
+  check("levels: difficult first, then the quick checks by level", same(await order(), ["q12", "q15", "q13", "q11", "q10", "q14"]), JSON.stringify(await order()));
+  check("levels: the map has the same order", same((await page.locator(".g-map ol").last().locator("a").evaluateAll((e) => e.map((x) => x.hash.slice(1)))), await order()));
+  check("levels: the round says what it asks", await has(page.locator("#round"), "2 difficult decisions and 4 quick checks") && await has(page.locator("#checks"), "4 quick checks"));
+  check("levels: the name and the reason", await has(section("q12").locator(".g-meta"), "High stakes, close call.") && !(await has(section("q12").locator(".g-meta"), "call..")));
+  check("ratings are words, not only colors", (await section("q12").locator(".g-ratings").textContent()) === "Good: user experience. Mixed: technical correctness. Poor: risk. Does not apply: cost.");
+  check("a quick check shows the short answer and the reason", await has(section("q11"), "A. Alpha.") && !(await has(section("q11"), "The rest.")) && await has(section("q11"), "Why: Its weakest point is risk.") && await has(section("q13"), "My lean:"));
+  await section("q11").locator('[data-act="levels"]').click();
+  check("a level name opens the meanings", await has(page.locator("#levels"), "Read the reason and confirm.") && await page.locator("#levels").isVisible());
+  await page.locator('#levels [data-act="close"]').click();
+  check("Close gives the focus back to the level name", (await focused()) === "levels");
+  await act("open", "q13").click();
+  check("your call: a lean, no ratings", await has(section("q13"), "My lean") && await has(section("q13"), "Why I lean to A") && await section("q13").locator(".g-ratings").count() === 0);
+  await act("fold", "q13").click();
+  await act("ask", "q11").click();
+  check("Ask a question opens the discussion", (await focused()) === "q11-thread");
+  await act("fold", "q11").click();
+  await act("accept", "q11").press("Enter");
+  check("Accept on a quick check, with the focus on Clear", (await status()) === "1 staged: Q11 → A" && (await focused()) === "clear");
+  check("one button accepts the low-stakes answers", (await act("accept-skim").textContent()) === "Accept the 2 low-stakes answers");
+  await act("accept-skim").click();
+  check("and stages each one", (await status()) === "3 staged: Q11 → A · Q10 → A · Q14 → A + B", await status());
+  await option("q12", "A").click(); await option("q15", "B").click();
+  check("a long list is short in the bar", (await status()) === "5 staged: Q11 → A · Q10 → A · and 3 more", await status());
+  await capture("levels.png");
+  s.axes = [{ key: "reach", name: "Reach" }, { key: "price", name: "Price" }]; s.questions.find((q) => q.id === "q12").options[0].ratings = { reach: "good", price: "poor" };
+  await setState(s, () => document.querySelector("#q12 .g-ratings").textContent === "Good: reach. Poor: price.");
+  check("custom axes", true);
+  await bar("send").click(); await lastActions(8);
+
+  // ---- a small screen: More has the tools and the questions ----
+  await page.setViewportSize({ width: 390, height: 844 });
+  check("small screen: the bar keeps More and Send", await bar("more").isVisible() && await bar("terms").count() === 0 && await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await bar("more").click();
+  check("More lists the tools and the questions", await page.locator('#more [data-act="settings"]').isVisible() && await has(page.locator("#more"), "Q12"));
+  await capture("more.png");
+  await page.locator('#more a[href="#q12"]').click();
+  check("a question link closes More and goes to it", !(await page.locator("#more").isVisible()) && (await focused()) === "q12-title");
+  await bar("more").click(); await page.locator('#more [data-act="terms"]').click();
+  check("a tool in More opens its panel", await page.locator("#terms").isVisible() && !(await page.locator("#more").isVisible()));
+  await page.keyboard.press("Escape");
+  for (const width of [320, 768, 1024]) { await page.setViewportSize({ width, height: 800 }); check("no sideways scroll at " + width, await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); }
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // ---- finish ----
+  s = fixture(); s.agent = { status: "waiting", since: at(), handled: 8 }; s.visual = { kind: "prototype", version: 2, at: at(), thread: [] };
+  Object.assign(s.questions[2], { status: "answered", answer: { kind: "accept", option: "B" } }); Object.assign(s.questions[3], { status: "deferred" });
+  await setState(s, () => document.querySelector("#bar").textContent.includes("All questions are decided"));
+  check("all decided: Finish is the main button", (await bar("finish").getAttribute("class")).includes("g-button-primary") && await has(page.locator("#bar"), "Finish writes the design doc"));
+  await act("open", "q3").click(); await page.locator("#q3-thread").fill("final note");
+  await bar("finish").click();
+  check("Finish asks first, with the focus on the answer", (await focused()) === "finish-yes" && await has(page.locator("#bar"), "The agent gets the 1 staged item, writes the design doc, and stops."));
+  await capture("confirm.png");
+  await bar("finish-no").click();
+  check("Cancel keeps all", await bar("finish").isVisible() && events().length === 8);
+  await bar("settings").click(); await page.locator("#use-subagent").uncheck(); await page.keyboard.press("Escape");
+  await bar("finish").click(); await bar("finish-yes").click();
+  ev = await lastActions(9);
+  check("Finish sends the staged actions first and itself last", same(ev.actions, [{ q: "q3", type: "thread", text: "final note" }, { type: "finish", subagent: false }]), JSON.stringify(ev.actions));
+  await waitStatus("The agent writes the design doc");
+  check("the bar shows Finishing", (await bar("finish").textContent()) === "Finishing" && await bar("finish").isDisabled());
+
+  // ---- the server stops and comes back ----
+  await srv.stop();
+  await page.locator("#banner .g-banner-warn").waitFor({ timeout: 9000 });
+  check("a banner says that the server stopped", await has(page.locator("#banner"), "The grill server stopped.") && await bar("send").isDisabled() && (await detail()).trim() === "Not connected");
+  srv = startServe();
+  check("a restart uses the same port", JSON.parse(await srv.nth(1)).url === url);
+  await page.waitForFunction(() => !document.querySelector("#banner").textContent, null, { timeout: 6000 });
+  check("the page connects again", true);
+  errors.splice(0, errors.length, ...errors.filter((e) => !/ERR_CONNECTION_REFUSED|ERR_CONNECTION_RESET|ERR_EMPTY_RESPONSE|Could not connect to the server|network connection was lost/.test(e)));
+
+  // ---- finished ----
+  s.agent.handled = 9; s.finished = { doc: "docs/e2e-design.md", visual: "docs/e2e-visual.html", at: at() };
+  await setState(s, () => document.querySelector("#banner").textContent.includes("This grill is finished."));
+  await page.evaluate(() => { const k = Object.keys(localStorage)[0], v = JSON.parse(localStorage[k]); v.staged = { q1: { answer: { kind: "option", option: "A" } } }; localStorage[k] = JSON.stringify(v); });
+  await page.reload(); await section("q1").waitFor();
+  check("finished: the page says what was not sent, and offers no Clear", (await detail()).includes("1 staged item not sent") && await act("clear").count() === 0 && await section("q1").evaluate((e) => e.className) === "g-decision");
+  check("finished: the banner names the files, the bar counts the decisions", await has(page.locator("#banner"), "docs/e2e-visual.html") && (await status()) === "2 decisions, 2 deferred" && await bar("send").count() === 0 && await bar("finish").count() === 0);
+  await act("open", "q1").click();
+  check("finished: a question opens read only", await option("q1", "A").isDisabled() && await section("q1").locator("textarea").count() === 0 && await act("explore", "q1").count() === 0);
+  await bar("visual").click();
+  check("finished: the visual is final", await has(page.locator("#visual-strip"), "final") && await page.locator('#visual textarea, #visual [data-act="draw"]').count() === 0);
+  await capture("finished.png");
+  check("no console errors", errors.length === 0, errors.join(" | "));
+
+  // LAN mode, through a real browser on a non-loopback socket, under a .local name: the page must carry
+  // the per-serve credential on every request, and a valid one must let a Send through although the
+  // .local Origin is on no allowlist. Chromium maps the made-up name to this machine's LAN address.
+  const lanIp = Object.values(networkInterfaces()).flat().find((i) => i && i.family === "IPv4" && !i.internal);
+  if (!lanIp) console.log("page e2e: LAN checks skipped (no LAN IPv4 interface)");
+  else {
+    const { session: lanSession } = JSON.parse(execFileSync(process.execPath, [SERVER, "new", "--rules", "standalone", "--topic", "LAN topic"], { encoding: "utf8", env, cwd: mkdtempSync(join(tmpdir(), "grill-e2e-lan-")) }));
+    writeFileSync(join(lanSession, "state.json"), JSON.stringify({ ...fixture(), topic: "LAN topic", visual: { kind: "diagram", version: 1, at: now, thread: [] } }));
+    writeFileSync(join(lanSession, "visual.html"), "<!doctype html><h1 id='lan-visual'>LAN visual</h1>");
+    const child = spawn(process.execPath, [SERVER, "serve", "--session", lanSession, "--lan"], { env, stdio: ["ignore", "pipe", "inherit"] });
+    const lanBrowser = await chromium.launch({ args: ["--host-resolver-rules=MAP grill-e2e.local " + lanIp.address] });
+    try {
+      const line = await new Promise((resolve) => { let out = ""; child.stdout.on("data", (d) => { out += d; const l = out.split("\n").find((x) => x.includes("lanUrl")); if (l) resolve(l); }); });
+      const home = new URL(JSON.parse(line).lanUrl); home.hostname = "grill-e2e.local";
+      const lp = await lanBrowser.newPage(), seen = [], refused = [];
+      lp.on("request", (r) => { if (r.url().startsWith(home.origin)) seen.push(new URL(r.url())); });
+      lp.on("response", (r) => { if (r.url().startsWith(home.origin) && r.status() >= 400) refused.push(r.status() + " " + new URL(r.url()).pathname); });
+      await lp.goto(home.href);
+      await lp.locator("#q3-C").check();
+      await lp.locator("#q3-thread").fill("Typed over the LAN");
+      await lp.locator('#bar [data-act="settings"]:visible, #bar [data-act="more"]:visible').first().click();
+      if (await lp.locator("#more").isVisible()) await lp.locator('#more [data-act="settings"]').click();
+      const themed = lp.waitForResponse((r) => new URL(r.url()).pathname === "/theme");
+      await lp.locator('#settings input[value="dark"] + span').click();
+      check("lan: the theme choice passes from a .local origin", (await themed).status() === 200);
+      await lp.keyboard.press("Escape");
+      const sent = lp.waitForResponse((r) => new URL(r.url()).pathname === "/send");
+      await lp.locator('#bar [data-act="send"]:visible').click();
+      check("lan: Send passes", (await sent).status() === 200 && same(JSON.parse(readFileSync(join(lanSession, "events.jsonl"), "utf8")).actions.map((a) => a.type), ["answer", "thread"]));
+      check("lan: the visual loads", (await lp.frameLocator("#visual-frame").locator("#lan-visual").textContent()) === "LAN visual");
+      check("lan: each request carries the credential, and the server refused none", seen.length > 4 && seen.every((u) => u.searchParams.get("t") === home.searchParams.get("t")) && refused.length === 0, seen.filter((u) => !u.searchParams.get("t")).map((u) => u.pathname).join(" ") + refused.join(" | "));
+      check("lan: the page asked for all paths", ["/", "/state", "/listener", "/theme", "/send", "/visual"].every((p) => seen.some((u) => u.pathname === p)));
+    } finally { await lanBrowser.close(); child.kill(); }
+  }
+} finally {
+  await browser.close();
+  await srv.stop();
+}
+const failed = results.filter((r) => !r.ok);
+console.log("page e2e: " + (results.length - failed.length) + " of " + results.length + " checks passed");
+assert.equal(failed.length, 0, failed.map((f) => f.name).join("\n"));
