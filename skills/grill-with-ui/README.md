@@ -154,9 +154,9 @@ If the agent crashed or was closed, sends you made in the meantime are replayed 
 and the page tab you still have open reconnects on its own. Resume does not open a second
 tab; if you closed yours, open the URL the agent prints.
 
-An unfinished, reachable page shows **No agent is listening · sends will queue until it
-resumes** with a hollow amber dot when listener information confirms inactivity and the
-agent is not marked as working. A send then reads **Sent #N · queued until an agent listens**.
+An unfinished, reachable page shows **No agent is listening. A Send waits until the agent
+resumes.** with a hollow dot when listener information confirms inactivity and the
+agent is not marked as working. After a Send, the bar reads **Sent N. They wait in the queue.**
 The warning is hidden when listener information is unavailable; its absence alone does not
 guarantee that an agent is listening.
 
