@@ -75,7 +75,7 @@ function render() {
   morph(element('bar'), barHtml());
   morph(element('panels'), panelsHtml());
   if (wasInPage && home && !active?.isConnected)
-    refocus(home.id, active?.dataset.act);
+    refocus(home.id, active?.dataset);
 }
 
 function pageTitle() {
@@ -131,7 +131,7 @@ function focusOn(target: HTMLElement) {
   target.focus({ preventScroll: true });
 }
 /** The control that you used is gone. Go to the one that undoes it, else to the title. */
-function refocus(homeId: string, act = '') {
+function refocus(homeId: string, { act = '', k = '' }: DOMStringMap = {}) {
   const after: Record<string, string> = {
     accept: '[data-act="next"]',
     clear: 'input:not(:disabled), textarea',
@@ -140,6 +140,8 @@ function refocus(homeId: string, act = '') {
   };
   const home = find(homeId);
   const choices = [
+    act === 'clear' && 'input[type="radio"]:checked',
+    act === 'clear' && k && `input[value="${k}"]`,
     after[act],
     '[data-act="clear"]',
     '[id$="-title"]',

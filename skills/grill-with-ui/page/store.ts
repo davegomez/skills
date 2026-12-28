@@ -177,6 +177,11 @@ export const pendingActions = () =>
   local.pending.flatMap((sent) => sent.actions);
 export const pendingOn = (id: string) =>
   pendingActions().filter((action) => action.q === id);
+/** The last answer, defer or reopen that you sent on a question. */
+export const lastSent = (id: string) =>
+  pendingOn(id).findLast(
+    ({ type }) => type === 'answer' || type === 'defer' || type === 'reopen',
+  );
 const isPending = (type: Action['type']) =>
   pendingActions().some((action) => action.type === type);
 export const isExploring = (id: string) =>
@@ -247,17 +252,30 @@ const setOutcome = (
 export const stageDefer = (id: string) => setOutcome(id, { defer: true });
 export const stageReopen = (id: string) => setOutcome(id, { reopen: true });
 
+/** What you sent last, else what the agent recorded. */
+function lastAnswer(q: QuestionData): Answer | Action | undefined {
+  const sent = lastSent(q.id);
+  if (sent) return sent.type === 'answer' ? sent : undefined;
+  return q.status === 'answered' ? q.answer : undefined;
+}
+/** The answer that you gave before is no change, so it stages nothing. */
+function stageKeys(q: QuestionData, answer: Answer) {
+  if (isSameSet(keysOf(answer), keysOf(lastAnswer(q)))) dropOutcome(q.id);
+  else setOutcome(q.id, { answer });
+}
+
 export function pick(q: QuestionData, key: string) {
   if (q.multi) toggle(q, key);
   else
-    setOutcome(q.id, {
-      answer: { kind: key === q.rec.option ? 'accept' : 'option', option: key },
+    stageKeys(q, {
+      kind: key === q.rec.option ? 'accept' : 'option',
+      option: key,
     });
 }
-/** Starts from what is staged, else from the recorded answer, so a change edits the set. */
+/** Starts from what is staged, else from your last answer, so a change edits the set. */
 export function toggle(q: QuestionData, key: string) {
   const staged = local.staged[q.id]?.answer;
-  const from = keysOf(staged ?? (q.status === 'answered' ? q.answer : null));
+  const from = keysOf(staged ?? lastAnswer(q));
   const keys = from.includes(key)
     ? from.filter((k) => k !== key)
     : [...from, key];
@@ -268,11 +286,9 @@ function stageSet(q: QuestionData, keys: string[]) {
   const options = (q.options ?? [])
     .map(({ k }) => k)
     .filter((k) => keys.includes(k));
-  setOutcome(q.id, {
-    answer: {
-      kind: isSameSet(options, keysOf(q.rec)) ? 'accept' : 'option',
-      options,
-    },
+  stageKeys(q, {
+    kind: isSameSet(options, keysOf(q.rec)) ? 'accept' : 'option',
+    options,
   });
 }
 export function accept(q: QuestionData) {
@@ -280,18 +296,22 @@ export function accept(q: QuestionData) {
   if (!keys.length)
     setOutcome(q.id, { answer: { kind: 'text', text: q.rec.text } });
   else if (q.multi) stageSet(q, keys);
-  else setOutcome(q.id, { answer: { kind: 'accept', option: keys[0] } });
+  else stageKeys(q, { kind: 'accept', option: keys[0] });
+}
+function dropOutcome(id: string) {
+  const { thread } = local.staged[id] ?? {};
+  if (thread?.length) local.staged[id] = { thread };
+  else delete local.staged[id];
+  commit();
 }
 export function clearStaged(id: string) {
-  const { answer, thread } = local.staged[id] ?? {};
+  const { answer } = local.staged[id] ?? {};
   // Your own words go back to the field, so Clear loses nothing.
   const isOwn =
     answer?.kind === 'text' && answer.text !== questionOf(id)?.rec.text;
   if (isOwn && !local.drafts[id]?.free)
     saveDraft(id, 'free', answer.text ?? '');
-  if (thread?.length) local.staged[id] = { thread };
-  else delete local.staged[id];
-  commit();
+  dropOutcome(id);
 }
 
 const addNote = (id: string, text: string) => {

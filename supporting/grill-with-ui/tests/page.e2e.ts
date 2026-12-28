@@ -543,8 +543,16 @@ try {
     'Clear removes it, and the focus stays in the question',
     (await status()) === 'Nothing staged' &&
       (await optionState('q1', 'B')) === 'decided' &&
-      /^q1-/.test(await focused()),
+      (await focused()) === 'q1-B',
     await focused(),
+  );
+  await option('q1', 'A').click();
+  await option('q1', 'B').click();
+  check(
+    'the decided answer again is no change',
+    (await status()) === 'Nothing staged' &&
+      (await optionState('q1', 'B')) === 'decided',
+    await status(),
   );
   await act('reopen', 'q1').click();
   check(
@@ -738,7 +746,20 @@ try {
       (await has(section('q3'), 'Sent before')) &&
       (await bar('send').isDisabled()),
   );
+  await option('q3', 'B').click();
+  check(
+    'the answer that you sent, selected again, stays Sent',
+    (await status()) === 'Sent 3 to the agent' &&
+      (await optionState('q3', 'B')) === 'sent',
+    await status(),
+  );
+  await option('q3', 'A').click();
   await act('clear', 'q3').click();
+  check(
+    'Clear puts the focus on the answer that you sent',
+    (await focused()) === 'q3-B',
+    await focused(),
+  );
   await capture('sent.png');
   s.agent = {
     status: 'working',
@@ -1140,6 +1161,15 @@ try {
       { q: 'q7', type: 'answer', kind: 'option', options: ['A', 'B', 'C'] },
     ]),
     JSON.stringify(ev.actions),
+  );
+  await option('q7', 'A').click();
+  const lessThanSent = await status();
+  await option('q7', 'A').click();
+  check(
+    'multi: a change after a Send starts from the set that you sent',
+    lessThanSent === 'Sent 2 · 1 staged: Q7 → B + C' &&
+      (await status()) === 'Sent 2 to the agent',
+    `${lessThanSent} | ${await status()}`,
   );
 
   // ---- levels, ratings and the recommended answer ----

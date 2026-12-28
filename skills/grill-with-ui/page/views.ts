@@ -28,6 +28,7 @@ import {
   isUnheard,
   isVisualizing,
   keysOf,
+  lastSent,
   local,
   pendingActions,
   pendingOn,
@@ -134,9 +135,7 @@ function moveOf(q: QuestionData): Move {
       answer,
       other: defer ? OUTCOMES.defer : reopen ? OUTCOMES.reopen : '',
     };
-  const last = pendingOn(q.id).findLast(
-    ({ type }) => type === 'answer' || type === 'defer' || type === 'reopen',
-  );
+  const last = lastSent(q.id);
   if (!last) return {};
   if (last.type === 'answer') return { mark: 'sent', answer: last };
   return {
