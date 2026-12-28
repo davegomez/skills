@@ -181,10 +181,19 @@ const capture = async (name) => {
 
 const act = (name: string, q?: string) =>
   page.locator(`#page [data-act="${name}"]${q ? `[data-q="${q}"]` : ''}`);
-const bar = (name) => page.locator(`#bar [data-act="${name}"]:visible`);
+const bar = (name) =>
+  page.locator(`:is(#head, #bar) [data-act="${name}"]:visible`);
+const talk = page.locator('#talk');
+const item = (q) => page.locator(`#list a[href="#${q}"]`);
+/** Selects a question in the list. The page shows 1 question at a time. */
+const go = async (q) => {
+  await item(q).click();
+  await section(q).waitFor();
+};
 const section = (q) => page.locator(`#${q}`);
 const status = () => page.locator('#bar .g-bar-status p').first().textContent();
-const detail = () => page.locator('#bar .g-bar-status p').nth(1).textContent();
+const detail = () =>
+  page.locator('#bar .g-bar-status p + p > span:last-child').textContent();
 const sendLabel = () => bar('send').textContent();
 const waitStatus = (text) =>
   page.waitForFunction(
@@ -194,6 +203,10 @@ const waitStatus = (text) =>
       timeout: 9000,
     },
   );
+const order = () =>
+  page
+    .locator('#list a')
+    .evaluateAll((e: HTMLAnchorElement[]) => e.map((x) => x.hash.slice(1)));
 const option = (q, k) => page.locator(`#${q}-${k}`);
 const optionState = (q, k) =>
   section(q)
@@ -227,6 +240,42 @@ writeFileSync(join(session, 'events.jsonl'), '');
 let s;
 try {
   // ---- first load: an old session with no levels, axes or ratings ----
+  // ---- the list follows the current question on a low window ----
+  const low = await browser.newPage({ viewport: { width: 1280, height: 480 } });
+  await low.route('**/state*', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const { state = body } = body;
+    const [first] = state.questions;
+    state.questions = Array.from({ length: 14 }, (_, i) => ({
+      ...first,
+      id: `q${i + 1}`,
+      round: 1,
+      status: 'open',
+    }));
+    await route.fulfill({ response, json: body });
+  });
+  await low.goto(url);
+  await low.locator('#list [aria-current]').waitFor();
+  const hidden: string[] = [];
+  for (let i = 0; i < 13; i++) {
+    await low.locator('#doc [data-act="next"]').click({ timeout: 5000 });
+    const row = await low.evaluate(() => {
+      const list = document.getElementById('list')!.getBoundingClientRect();
+      const current = document.querySelector('#list [aria-current]')!;
+      const { top, bottom } = current.getBoundingClientRect();
+      const isInView = top >= list.top && bottom <= list.bottom;
+      return isInView ? '' : current.getAttribute('href')!;
+    });
+    if (row) hidden.push(row);
+  }
+  check(
+    'the current row stays in view in a long list',
+    !hidden.length,
+    hidden.join(' '),
+  );
+  await low.close();
+
   await page.goto(url);
   await section('q3').waitFor();
   check(
@@ -236,56 +285,50 @@ try {
   );
   check(
     'the result path is in the head',
-    await has(page.locator('.g-doc-head'), 'docs/e2e-design.md'),
+    await has(page.locator('#head'), 'docs/e2e-design.md'),
   );
   check(
-    'old session: full questions, no level, no ratings, question order',
+    'old session: the list has the question order, with no level and no ratings',
+    same(await order(), ['q1', 'q2', 'q3', 'q4']) &&
+      (await page.locator('#doc .g-link-term, #doc .g-ratings').count()) === 0,
+  );
+  check(
+    'the page shows 1 question: the first open one, marked in the list',
     same(
       await page
         .locator('#doc .g-question')
         .evaluateAll((e) => e.map((x) => x.id)),
-      ['q3', 'q4'],
+      ['q3'],
     ) &&
-      (await page.locator('#doc .g-link-term, #doc .g-ratings').count()) === 0,
+      (await page.locator('#list [aria-current]').getAttribute('href')) ===
+        '#q3',
   );
   check(
-    'settled questions are rows: the answer, and Deferred',
-    same(
-      await page.locator('.g-decision').evaluateAll((e) => e.map((x) => x.id)),
-      ['q1', 'q2'],
-    ) &&
-      (await section('q1').locator('mark').textContent()) === 'Second' &&
-      (await has(section('q2'), 'Deferred')) &&
-      (await act('open', 'q1').textContent()).startsWith('Change') &&
-      (await act('open', 'q2').textContent()).startsWith('Answer'),
+    'the list has each title, its state, and the answer',
+    (await has(item('q1'), 'Root question')) &&
+      (await has(item('q1'), 'Decided')) &&
+      (await item('q1').locator('.g-answer').textContent()) === 'B' &&
+      (await has(item('q2'), 'Deferred')) &&
+      (await has(item('q3'), 'Open')) &&
+      (await item('q3').locator('.g-answer').count()) === 0,
+  );
+  check(
+    'the question, all its options, its discussion and Send are on 1 screen',
+    await page.evaluate(() =>
+      ['#q3-title', '#q3-A', '#q3-C', '#q3-own', '#q3-thread', '#bar']
+        .map((x) => document.querySelector(x).getBoundingClientRect())
+        .every(({ top, bottom }) => top >= 0 && bottom <= innerHeight),
+    ),
   );
   check(
     'the recommendation has a flag and its reason',
-    (await section('q3').locator('.g-flag-recommended').count()) === 1 &&
+    (await section('q3').locator('.g-option .g-flag').count()) === 1 &&
       (await has(section('q3'), 'Why B: Beta balances both.')),
   );
   check(
     'dependencies and a new recommendation are named',
     (await has(section('q3'), 'After Q1')) &&
       (await has(section('q3'), 'New recommendation')),
-  );
-  check(
-    'the reading map lists each question and its state',
-    same(
-      await page
-        .locator('.g-map a')
-        .evaluateAll((e) => e.map((x) => x.textContent)),
-      ['Q1Decided', 'Q2Deferred', 'Q3Open', 'Q4Open'],
-    ),
-  );
-  check(
-    'the map marks the first open question at the top of the page',
-    (await page.locator('.g-map [aria-current]').getAttribute('href')) ===
-      '#q3',
-  );
-  check(
-    'the map gives the time that is left',
-    await has(page.locator('.g-map'), '1 minute left to read'),
   );
   check(
     'nothing staged: Send is disabled',
@@ -322,12 +365,14 @@ try {
     return {
       bottom: r.bottom,
       h: innerHeight,
-      wide: document.documentElement.scrollWidth <= innerWidth,
+      fits:
+        document.documentElement.scrollWidth <= innerWidth &&
+        document.documentElement.scrollHeight <= innerHeight,
     };
   });
   check(
-    'the bar is at the bottom, no sideways scroll',
-    Math.abs(geo.bottom - geo.h) < 2 && geo.wide,
+    'the bar is at the bottom, and the page itself does not scroll',
+    Math.abs(geo.bottom - geo.h) < 2 && geo.fits,
     JSON.stringify(geo),
   );
   await capture('first-load.png');
@@ -339,10 +384,7 @@ try {
   await setState(s, () => document.title.includes('—'));
   check(
     'the intent and the note show',
-    (await has(
-      page.locator('.g-doc-head'),
-      'Decide how sessions remember a user. The result goes to',
-    )) &&
+    (await has(page.locator('#head'), 'Decide how sessions remember a user')) &&
       (await page.title()) ===
         'grill · E2E topic — Decide how sessions remember a user' &&
       (await page.locator('.g-note code').textContent()) === 'sync.ts',
@@ -350,27 +392,27 @@ try {
 
   check(
     'an old session with no rules says nothing about them',
-    !(await has(page.locator('.g-doc-head'), 'glossary')),
+    !(await has(page.locator('#terms'), 'glossary')),
   );
   s.rules = 'mattpocock';
   await setState(s, () =>
-    document.querySelector('.g-doc-head').textContent.includes('Settled terms'),
+    document.querySelector('#terms').textContent.includes('Settled terms'),
   );
   check(
-    "the head says that Matt's skills keep the glossary and the ADRs",
+    "the Terms panel says that Matt's skills keep the glossary and the ADRs",
     await has(
-      page.locator('.g-doc-head'),
+      page.locator('#terms'),
       'Settled terms go to the glossary, and each decision that you approve becomes an ADR.',
     ),
   );
   s.rules = 'standalone';
   await setState(s, () =>
-    document.querySelector('.g-doc-head').textContent.includes('no glossary'),
+    document.querySelector('#terms').textContent.includes('no glossary'),
   );
   check(
-    'the head says that a standalone grill writes only its document',
+    'the Terms panel says that a standalone grill writes only its document',
     await has(
-      page.locator('.g-doc-head'),
+      page.locator('#terms'),
       'This grill writes no glossary and no ADR.',
     ),
   );
@@ -396,28 +438,51 @@ try {
           .slice(0, 3)
           .reduce((n, v) => n + Number(v), 0) < 384,
     );
-  const theme = async (v) => {
-    const r = page.waitForResponse((x) => x.url().endsWith('/theme'));
-    await page.locator(`#settings input[value="${v}"] + span`).click();
-    return (await r).status();
+  /** Clicks the toggle until it shows this theme. */
+  const theme = async (wanted) => {
+    let clicks = 0;
+    const now = () =>
+      page.evaluate(() => document.documentElement.dataset.theme);
+    for (; (await now()) !== wanted && clicks < 3; clicks++) {
+      const saved = page.waitForResponse((x) => x.url().endsWith('/theme'));
+      await bar('theme').click();
+      if ((await saved).status() !== 200) return -1;
+    }
+    return clicks;
   };
   await page.emulateMedia({ colorScheme: 'dark' });
   check('theme: system follows a dark OS', await isDark());
-  await bar('settings').click();
   check(
-    'theme: light over a dark OS',
-    (await theme('light')) === 200 && !(await isDark()),
+    'theme: over a dark OS, the first click goes to light',
+    (await theme('light')) === 1 && !(await isDark()),
   );
   await page.emulateMedia({ colorScheme: 'light' });
+  await theme('system');
   check(
-    'theme: dark over a light OS',
-    (await theme('dark')) === 200 && (await isDark()),
+    'theme: over a light OS, the first click goes to dark',
+    (await theme('dark')) === 1 && (await isDark()),
   );
+  check(
+    'theme: the toggle has an icon, and its name says what a click does',
+    (await bar('theme').locator('svg').count()) === 1 &&
+      (await bar('theme').getAttribute('aria-label')) ===
+        'Theme: dark. Change to light.',
+  );
+  check(
+    'the subagent checkbox is in 1 group with the visual, and there are no settings',
+    (await page
+      .getByRole('group', { name: 'Visual' })
+      .locator('button, input')
+      .count()) === 2 &&
+      (await page.locator('#use-subagent').isVisible()) &&
+      (await page.locator('#settings, [data-act="settings"]').count()) === 0,
+  );
+  await bar('terms').click();
   check(
     'a click around the panel closes it',
     await (async () => {
       await page.mouse.click(20, 20);
-      return !(await page.locator('#settings').isVisible());
+      return !(await page.locator('#terms').isVisible());
     })(),
   );
   await page.reload();
@@ -427,14 +492,12 @@ try {
     (await isDark()) &&
       (await (await fetch(url)).text()).includes('data-theme="dark"'),
   );
-  await bar('settings').click();
   await theme('system');
-  await page.keyboard.press('Escape');
 
-  // ---- markdown, and a question opened from its row ----
-  await act('open', 'q1').click();
+  // ---- markdown, and a question opened from the list ----
+  await go('q1');
   check(
-    'Change opens the question and moves the focus to it',
+    'the list opens a question and moves the focus to it',
     (await section('q1').locator('.g-sheet').count()) === 1 &&
       (await focused()) === 'q1-title',
   );
@@ -456,7 +519,7 @@ try {
   check(
     'its discussion shows the messages',
     same(
-      await section('q1')
+      await talk
         .locator('.g-message')
         .evaluateAll((e) =>
           e.map(
@@ -490,11 +553,7 @@ try {
       (await status()) === '1 staged: Q1 reopened',
   );
   await act('clear', 'q1').click();
-  await act('fold', 'q1').click();
-  check(
-    'Close makes it a row again',
-    (await section('q1').evaluate((e) => e.className)) === 'g-decision',
-  );
+  await go('q3');
 
   // ---- staging ----
   await option('q3', 'B').click();
@@ -539,6 +598,7 @@ try {
   );
   await page.locator('#q3-own').fill('');
   await option('q3', 'B').click();
+  await go('q4');
   check(
     'a text question shows the suggestion of the agent',
     (await has(section('q4').locator('.g-suggestion'), 'Something short')) &&
@@ -563,6 +623,7 @@ try {
     (await status()) === '2 staged: Q3 → B · Q4 → text' &&
       same(readFileSync(join(session, 'events.jsonl'), 'utf8'), ''),
   );
+  await go('q3');
   await page.locator('#q3-thread').fill('Why not A?');
   await act('add', 'q3').click();
   await page.locator('#q3-thread').fill('And C?');
@@ -570,9 +631,9 @@ try {
   check(
     'messages are staged',
     (await status()) === '4 staged: Q3 → B, +2 messages · Q4 → text' &&
-      (await section('q3').locator('.g-message').count()) === 2,
+      (await talk.locator('.g-message').count()) === 2,
   );
-  await section('q3').locator('[data-act="remove"]').nth(1).press('Enter');
+  await talk.locator('[data-act="remove"]').nth(1).press('Enter');
   check(
     'a staged message can be removed',
     (await status()) === '3 staged: Q3 → B, +1 message · Q4 → text' &&
@@ -594,13 +655,13 @@ try {
     e.setSelectionRange(2, 7);
     e.dataset.probe = '1';
   });
-  const y = await page.evaluate(() => scrollY);
+  const { y } = await page.locator('#q3-thread').boundingBox();
   s.questions[2].thread = [
     { who: 'agent', text: 'A note while you write.', at: at() },
   ];
   await setState(s, () =>
     document
-      .querySelector('#q3 .g-message')
+      .querySelector('#talk .g-message')
       ?.textContent.includes('A note while you write.'),
   );
   check(
@@ -616,8 +677,8 @@ try {
     }),
   );
   check(
-    'the scroll position stays near the field',
-    Math.abs((await page.evaluate(() => scrollY)) - y) < 200,
+    'the field stays in its place',
+    Math.abs((await page.locator('#q3-thread').boundingBox()).y - y) < 2,
   );
   await page.locator('#q3-thread').fill('');
 
@@ -641,11 +702,26 @@ try {
     JSON.stringify(ev.actions),
   );
   await waitStatus('Sent 3 to the agent');
+  await option('q3', 'A').click();
+  check(
+    'the list gives each state its own background',
+    await page.evaluate(() => {
+      const rows = ['q1', 'q2', 'q3', 'q4'].map((q) =>
+        document.querySelector<HTMLElement>(`#list a[href="#${q}"]`),
+      );
+      const states = rows.map((row) => row.dataset.state).join();
+      const colors = rows.map((row) => getComputedStyle(row).backgroundColor);
+      return (
+        states === 'decided,deferred,staged,sent' && new Set(colors).size === 4
+      );
+    }),
+  );
+  await act('clear', 'q3').click();
   check(
     'sent answers and messages say so',
     (await optionState('q3', 'B')) === 'sent' &&
-      (await has(section('q3').locator('.g-message').last(), 'sent')) &&
-      (await has(section('q4'), 'Sent')) &&
+      (await has(talk.locator('.g-message').last(), 'sent')) &&
+      (await has(item('q4'), 'Sent')) &&
       /Agent working · \d+s/.test(await detail()),
   );
   check(
@@ -710,33 +786,20 @@ try {
   });
   await setState(s, () => !!document.getElementById('q5'));
   check(
-    'a new round takes the page and the focus to it',
-    (await focused()) === 'round-title' &&
-      (await page.evaluate(() => {
-        const r = document.getElementById('round').getBoundingClientRect();
-        return r.top >= 0 && r.top < innerHeight / 2;
-      })),
-  );
-  check(
-    '4 settled rows fold to the last one',
-    (await page.locator('.g-decision').count()) === 1 &&
-      (await act('all').textContent()) === 'Read all 4 decisions',
-  );
-  await page.locator('.g-map a').first().click();
-  check(
-    'the map opens a folded row and goes to it',
-    (await page.locator('.g-decision').count()) === 4 &&
-      (await focused()) === 'q1-title',
+    'a new round takes the page and the focus to its first question',
+    (await focused()) === 'q5-title' &&
+      (await page.locator('#list [aria-current]').getAttribute('href')) ===
+        '#q5',
   );
 
   // ---- explore ----
   await act('explore', 'q5').click();
   ev = await lastActions(2);
-  await section('q5').getByText('The agent writes the pros and cons').waitFor();
+  await talk.getByText('The agent writes the pros and cons').waitFor();
   check(
     'Explore deeper is its own event, at once',
     same(ev.actions, [{ q: 'q5', type: 'explore' }]) &&
-      (await has(section('q5'), 'The agent writes the pros and cons')),
+      (await act('explore', 'q5').count()) === 0,
   );
   s.agent.handled = 2;
   s.questions[4].explore = {
@@ -746,27 +809,64 @@ try {
       { option: 'B', pros: ['Safe'], cons: [] },
     ],
   };
-  await setState(s, () => !!document.querySelector('#q5 .g-proscons'));
+  await setState(s, () => !!document.querySelector('#talk .g-proscons-row'));
   check(
     'the pros and cons show, and you can explore again',
-    (await section('q5').locator('.g-proscons-row').count()) === 2 &&
+    (await talk.locator('.g-proscons-row').count()) === 2 &&
       (await act('explore', 'q5').textContent()).startsWith('Explore again'),
   );
 
   // ---- a long discussion ----
   s.questions[4].thread = Array.from({ length: 9 }, (_, i) => ({
     who: i % 2 ? 'agent' : 'user',
-    text: `Message ${i + 1}`,
+    text: `Message ${i + 1}. ${'It has enough words for 3 lines. '.repeat(3)}`,
     at: at(),
   }));
   await setState(
     s,
-    () => document.querySelectorAll('#q5 .g-message').length === 6,
+    () => document.querySelectorAll('#talk .g-message').length === 6,
   );
-  await act('older', 'q5').click();
+  const scrolled = () => talk.locator('.g-thread').evaluate((e) => e.scrollTop);
+  await act('older', 'q5').focus();
+  const place = await scrolled();
+  await act('older', 'q5').press('Enter');
   check(
     'the last 6 messages show first, then all',
-    (await section('q5').locator('.g-message').count()) === 9,
+    (await talk.locator('.g-message').count()) === 9,
+  );
+
+  check(
+    'older messages open where their link was, and the thread does not jump',
+    Math.abs((await scrolled()) - place) < 2 &&
+      (await talk
+        .locator('.g-thread')
+        .evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight > 100)),
+    `${place} ${await scrolled()}`,
+  );
+
+  // ---- a reply on a question that is not on the screen ----
+  s.questions[2].thread = [
+    { who: 'user', text: 'Why not A?', at: at() },
+    { who: 'agent', text: 'A is slower.', at: at() },
+  ];
+  await setState(s, () =>
+    document
+      .querySelector('#list a[href="#q3"]')
+      .textContent.includes('New reply'),
+  );
+  await go('q3');
+  check(
+    'the list says where a new reply is, until you read it',
+    (await has(talk, 'A is slower.')) &&
+      !(await has(item('q3'), 'New reply')) &&
+      !(await has(page.locator('#list'), 'New reply')),
+  );
+  await page.reload();
+  await section('q3').waitFor();
+  await go('q5');
+  check(
+    'and a reload remembers it',
+    !(await has(page.locator('#list'), 'New reply')),
   );
 
   // ---- visual ----
@@ -829,7 +929,7 @@ try {
     thread: [],
   };
   await setState(s, () =>
-    document.querySelector('#bar').textContent.includes('Open the visual'),
+    document.querySelector('#head').textContent.includes('Open the visual'),
   );
   check(
     'a ready visual does not open by itself',
@@ -914,7 +1014,7 @@ try {
   );
   await bar('visual').click();
   check(
-    'Back to questions, and the version is in the bar',
+    'Back to questions, and the version is in the head',
     (await page.locator('#page').isVisible()) &&
       (await bar('visual').textContent()) === 'Visual · v2',
   );
@@ -942,7 +1042,7 @@ try {
   check(
     'a failed Send stages the message and offers a new try',
     (await sendLabel()) === 'Send 1 again' &&
-      (await section('q5').locator('[data-act="remove"]').count()) === 1 &&
+      (await talk.locator('[data-act="remove"]').count()) === 1 &&
       (await page.locator('#q5-thread').inputValue()) === '',
   );
   await page.reload();
@@ -999,11 +1099,12 @@ try {
       thread: [],
     },
   );
-  await setState(s, () => !!document.getElementById('q6'));
+  await setState(s, () => !!document.querySelector('#list a[href="#q6"]'));
+  await go('q6');
   check(
     'multi: a hint, 2 flags and 1 reason',
     (await has(section('q6'), 'Select 1 or more')) &&
-      (await section('q6').locator('.g-flag-recommended').count()) === 2 &&
+      (await section('q6').locator('.g-option .g-flag').count()) === 2 &&
       (await has(section('q6'), 'Why A + C: Both are free.')),
   );
   await option('q6', 'A').click();
@@ -1020,13 +1121,11 @@ try {
     (await status()) === 'Nothing staged',
   );
   await act('accept', 'q6').click();
-  if ((await page.locator('#q7.g-decision').count()) === 0)
-    await act('all').click();
   check(
-    'multi: a recorded set is one row',
-    (await section('q7').locator('mark').textContent()) === 'One + Two',
+    'multi: the list has the recorded set',
+    (await item('q7').locator('.g-answer').textContent()) === 'A + B',
   );
-  await act('open', 'q7').click();
+  await go('q7');
   await option('q7', 'C').click();
   check(
     'multi: a change starts from the recorded set',
@@ -1043,7 +1142,7 @@ try {
     JSON.stringify(ev.actions),
   );
 
-  // ---- levels, ratings and quick checks ----
+  // ---- levels, ratings and the recommended answer ----
   const R = (ux, correct, risk, cost) => ({ ux, correct, risk, cost });
   const lq = (id, extra) => ({
     id,
@@ -1079,30 +1178,18 @@ try {
     lq('q15', {}),
   );
   await setState(s, () => !!document.getElementById('q12'));
-  const order = () =>
-    page.locator('#round ~ section').evaluateAll((e) => e.map((x) => x.id));
+  const lastRound = async () => (await order()).slice(-6);
   check(
     'levels: difficult first, then the quick checks by level',
-    same(await order(), ['q12', 'q15', 'q13', 'q11', 'q10', 'q14']),
+    same(await lastRound(), ['q12', 'q15', 'q13', 'q11', 'q10', 'q14']),
     JSON.stringify(await order()),
   );
   check(
-    'levels: the map has the same order',
-    same(
-      await page
-        .locator('.g-map ol')
-        .last()
-        .locator('a')
-        .evaluateAll((e) => e.map((x) => x.hash.slice(1))),
-      await order(),
-    ),
-  );
-  check(
-    'levels: the round says what it asks',
-    (await has(
-      page.locator('#round'),
-      '2 difficult decisions and 4 quick checks',
-    )) && (await has(page.locator('#checks'), '4 quick checks')),
+    'levels: the list names the ones that need your attention',
+    (await has(item('q12'), 'Decide carefully')) &&
+      (await has(item('q13'), 'Your call')) &&
+      !(await has(item('q11'), 'Check')) &&
+      !(await has(item('q10'), 'Skim')),
   );
   check(
     'levels: the name and the reason',
@@ -1112,16 +1199,35 @@ try {
     )) && !(await has(section('q12').locator('.g-meta'), 'call..')),
   );
   check(
-    'ratings are words, not only colors',
-    (await section('q12').locator('.g-ratings').textContent()) ===
-      'Good: user experience. Mixed: technical correctness. Poor: risk. Does not apply: cost.',
+    'ratings: each axis is a column, and each value is a word',
+    same(
+      await section('q12')
+        .locator('.g-ratings li')
+        .evaluateAll((e) => e.map((x) => x.textContent)),
+      [
+        'User experience: Good',
+        'Technical correctness: Mixed',
+        'Risk: Poor',
+        'Cost: Does not apply',
+      ],
+    ) &&
+      (await page.evaluate(() => {
+        const left = (e) => Math.round(e.getBoundingClientRect().left);
+        const [heads, values] = ['.g-axes span', '.g-ratings li'].map((x) =>
+          [...document.querySelectorAll(`#q12 ${x}`)].map(left),
+        );
+        return heads.length === 4 && heads.join() === values.join();
+      })),
   );
   check(
-    'a quick check shows the short answer and the reason',
-    (await has(section('q11'), 'A. Alpha.')) &&
-      !(await has(section('q11'), 'The rest.')) &&
-      (await has(section('q11'), 'Why: Its weakest point is risk.')) &&
-      (await has(section('q13'), 'My lean:')),
+    'a difficult question has no Accept: you select the option',
+    (await act('accept', 'q12').count()) === 0,
+  );
+  await go('q11');
+  check(
+    'a quick check has the reason and 1 Accept button',
+    (await has(section('q11'), 'Why A: Its weakest point is risk.')) &&
+      (await act('accept', 'q11').textContent()).startsWith('Accept A'),
   );
   await section('q11').locator('[data-act="levels"]').click();
   check(
@@ -1134,24 +1240,27 @@ try {
     'Close gives the focus back to the level name',
     (await focused()) === 'levels',
   );
-  await act('open', 'q13').click();
+  await go('q13');
   check(
     'your call: a lean, no ratings',
     (await has(section('q13'), 'My lean')) &&
       (await has(section('q13'), 'Why I lean to A')) &&
       (await section('q13').locator('.g-ratings').count()) === 0,
   );
-  await act('fold', 'q13').click();
-  await act('ask', 'q11').click();
-  check(
-    'Ask a question opens the discussion',
-    (await focused()) === 'q11-thread',
-  );
-  await act('fold', 'q11').click();
+  await go('q11');
   await act('accept', 'q11').press('Enter');
   check(
-    'Accept on a quick check, with the focus on Clear',
-    (await status()) === '1 staged: Q11 → A' && (await focused()) === 'clear',
+    'Accept stages the answer, with the focus on Next',
+    (await status()) === '1 staged: Q11 → A' &&
+      (await has(item('q11'), 'Staged')) &&
+      (await item('q11').locator('.g-answer').textContent()) === 'A' &&
+      (await focused()) === 'next',
+  );
+  await page.keyboard.press('Enter');
+  check(
+    'Next goes to the next open question',
+    (await focused()) === 'q10-title',
+    await focused(),
   );
   check(
     'one button accepts the low-stakes answers',
@@ -1164,7 +1273,14 @@ try {
     (await status()) === '3 staged: Q11 → A · Q10 → A · Q14 → A + B',
     await status(),
   );
+  await go('q12');
   await option('q12', 'A').click();
+  await act('next').click();
+  check(
+    'Next passes what is staged',
+    (await page.locator('#list [aria-current]').getAttribute('href')) ===
+      '#q15',
+  );
   await option('q15', 'B').click();
   check(
     'a long list is short in the bar',
@@ -1172,6 +1288,7 @@ try {
     await status(),
   );
   await capture('levels.png');
+  await go('q12');
   s.axes = [
     { key: 'reach', name: 'Reach' },
     { key: 'price', name: 'Price' },
@@ -1183,43 +1300,40 @@ try {
   await setState(
     s,
     () =>
+      document.querySelector('#q12 .g-axes')?.textContent === 'ReachPrice' &&
       document.querySelector('#q12 .g-ratings').textContent ===
-      'Good: reach. Poor: price.',
+        'Reach: GoodPrice: Poor',
   );
   check('custom axes', true);
   await bar('send').click();
   await lastActions(8);
 
-  // ---- a small screen: More has the tools and the questions ----
+  // ---- a small screen: 1 column, and the list is a panel ----
   await page.setViewportSize({ width: 390, height: 844 });
   check(
-    'small screen: the bar keeps More and Send',
-    (await bar('more').isVisible()) &&
-      (await bar('terms').count()) === 0 &&
+    'small screen: the question switch, the tools and Send',
+    (await act('questions').textContent()).startsWith('Question 5 of 10') &&
+      (await bar('send').isVisible()) &&
+      (await bar('terms').isVisible()) &&
+      !(await item('q12').isVisible()) &&
       (await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
       )),
+    await act('questions').textContent(),
   );
-  await bar('more').click();
+  await act('questions').click();
   check(
-    'More lists the tools and the questions',
-    (await page.locator('#more [data-act="settings"]').isVisible()) &&
-      (await has(page.locator('#more'), 'Q12')),
+    'the switch opens the list',
+    await has(page.locator('#questions'), 'Levelled q13'),
   );
-  await capture('more.png');
-  await page.locator('#more a[href="#q12"]').click();
+  await capture('questions.png');
+  await page.locator('#questions a[href="#q13"]').click();
   check(
-    'a question link closes More and goes to it',
-    !(await page.locator('#more').isVisible()) &&
-      (await focused()) === 'q12-title',
+    'a question link closes the panel and goes to it',
+    !(await page.locator('#questions').isVisible()) &&
+      (await focused()) === 'q13-title',
   );
-  await bar('more').click();
-  await page.locator('#more [data-act="terms"]').click();
-  check(
-    'a tool in More opens its panel',
-    (await page.locator('#terms').isVisible()) &&
-      !(await page.locator('#more').isVisible()),
-  );
+  await bar('terms').click();
   await page.keyboard.press('Escape');
   for (const width of [320, 768, 1024]) {
     await page.setViewportSize({ width, height: 800 });
@@ -1251,7 +1365,7 @@ try {
     (await bar('finish').getAttribute('class')).includes('g-button-primary') &&
       (await has(page.locator('#bar'), 'Finish writes the design doc')),
   );
-  await act('open', 'q3').click();
+  await go('q3');
   await page.locator('#q3-thread').fill('final note');
   await bar('finish').click();
   check(
@@ -1268,9 +1382,7 @@ try {
     'Cancel keeps all',
     (await bar('finish').isVisible()) && events().length === 8,
   );
-  await bar('settings').click();
   await page.locator('#use-subagent').uncheck();
-  await page.keyboard.press('Escape');
   await bar('finish').click();
   await bar('finish-yes').click();
   ev = await lastActions(9);
@@ -1339,12 +1451,11 @@ try {
     localStorage[k] = JSON.stringify(v);
   });
   await page.reload();
-  await section('q1').waitFor();
+  await section('q3').waitFor();
   check(
     'finished: the page says what was not sent, and offers no Clear',
     (await detail()).includes('1 staged item not sent') &&
-      (await act('clear').count()) === 0 &&
-      (await section('q1').evaluate((e) => e.className)) === 'g-decision',
+      (await act('clear').count()) === 0,
   );
   check(
     'finished: the banner names the files, the bar counts the decisions',
@@ -1353,12 +1464,14 @@ try {
       (await bar('send').count()) === 0 &&
       (await bar('finish').count()) === 0,
   );
-  await act('open', 'q1').click();
+  await go('q1');
   check(
     'finished: a question opens read only',
     (await option('q1', 'A').isDisabled()) &&
-      (await section('q1').locator('textarea').count()) === 0 &&
-      (await act('explore', 'q1').count()) === 0,
+      (await page.locator('#page textarea').count()) === 0 &&
+      (await page
+        .locator('#page [data-act]:not([data-act="questions"])')
+        .count()) === 0,
   );
   await bar('visual').click();
   check(
@@ -1438,18 +1551,10 @@ try {
       await lp.goto(home.href);
       await lp.locator('#q3-C').check();
       await lp.locator('#q3-thread').fill('Typed over the LAN');
-      await lp
-        .locator(
-          '#bar [data-act="settings"]:visible, #bar [data-act="more"]:visible',
-        )
-        .first()
-        .click();
-      if (await lp.locator('#more').isVisible())
-        await lp.locator('#more [data-act="settings"]').click();
       const themed = lp.waitForResponse(
         (r) => new URL(r.url()).pathname === '/theme',
       );
-      await lp.locator('#settings input[value="dark"] + span').click();
+      await lp.locator('#head [data-act="theme"]').click();
       check(
         'lan: the theme choice passes from a .local origin',
         (await themed).status() === 200,

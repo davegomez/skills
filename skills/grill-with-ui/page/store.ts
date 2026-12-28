@@ -30,7 +30,8 @@ type Local = {
   staged: Record<string, Staged>;
   pending: { seq: number; at: string; actions: Action[] }[]; // sent, and not recorded by the agent
   drafts: Record<string, Draft>;
-  opened: Record<string, boolean>;
+  at: string; // the id of the question on the screen
+  read?: Record<string, number>; // how many messages of each question you saw
   view: 'questions' | 'visualize';
   seen: number; // the last version of the visual that you saw
   vfeedback: string[];
@@ -40,7 +41,7 @@ const emptyLocal = (): Local => ({
   staged: {},
   pending: [],
   drafts: {},
-  opened: {},
+  at: '',
   view: 'questions',
   seen: 0,
   vfeedback: [],
@@ -61,8 +62,6 @@ let lastContact = Date.now();
 /** What is on the screen now. A reload forgets it. */
 export const screen = {
   confirmsFinish: false,
-  showsAllDecisions: false,
-  inView: '',
   allMessages: new Set<string>(),
 };
 /** page.ts puts the real function here. */
@@ -124,20 +123,32 @@ function receive(text: string) {
     } catch {
       // not readable: start with nothing staged
     }
+    // A browser that opens this grill for the first time has nothing new to report.
+    local.read ??= Object.fromEntries(
+      state.questions.map((q) => [q.id, q.thread?.length ?? 0]),
+    );
   }
   const handled = state.agent?.handled ?? 0;
-  const done = local.pending.filter((sent) => sent.seq <= handled);
-  if (!done.length) return;
-  local.pending = local.pending.filter((sent) => sent.seq > handled);
-  // A question that you opened again closes when the agent records its new answer.
-  for (const { type, q } of done.flatMap((sent) => sent.actions))
-    if (q && (type === 'answer' || type === 'defer')) delete local.opened[q];
+  const waiting = local.pending.filter((sent) => sent.seq > handled);
+  if (waiting.length === local.pending.length) return;
+  local.pending = waiting;
   save();
 }
 
 // ---- the grill ----
 export const questionOf = (id: string) =>
   state.questions.find((q) => q.id === id);
+/** The agent answered in a discussion that is not on the screen. */
+export const hasNewReply = ({ id, thread = [] }: QuestionData) =>
+  thread.at(-1)?.who === 'agent' &&
+  thread.length > (local.read?.[id] ?? 0) &&
+  (id !== local.at || showsVisual());
+export function markRead() {
+  const { id, thread = [] } = questionOf(local.at) ?? {};
+  if (!id || showsVisual() || local.read?.[id] === thread.length) return;
+  local.read = { ...local.read, [id]: thread.length };
+  save();
+}
 export const currentRound = () =>
   Math.max(0, ...state.questions.map((q) => q.round));
 export const isLocked = () => Boolean(state.finished);
@@ -276,10 +287,8 @@ export function clearStaged(id: string) {
   // Your own words go back to the field, so Clear loses nothing.
   const isOwn =
     answer?.kind === 'text' && answer.text !== questionOf(id)?.rec.text;
-  if (isOwn && !local.drafts[id]?.free) {
+  if (isOwn && !local.drafts[id]?.free)
     saveDraft(id, 'free', answer.text ?? '');
-    local.opened[id] = true;
-  }
   if (thread?.length) local.staged[id] = { thread };
   else delete local.staged[id];
   commit();

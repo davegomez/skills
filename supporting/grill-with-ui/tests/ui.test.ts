@@ -42,13 +42,24 @@ test('plain values are escaped, in text and in attributes', () => {
     ui.Banner({ title: XSS }),
     ui.Panel({ id: XSS, title: XSS }),
     ui.Term({ name: XSS, avoid: XSS, html: 'ok' }),
-    ui.ReadingMap({
-      left: XSS,
-      rounds: [{ label: XSS, items: [{ label: XSS, href: XSS, state: XSS }] }],
+    ui.PageHead({ title: XSS, path: XSS }),
+    ui.OptionSheet({
+      labelledBy: XSS,
+      axes: [{ key: 'a', name: XSS }],
+      options: [],
+    }),
+    ui.QuestionList({
+      rounds: [
+        {
+          label: XSS,
+          items: [
+            { id: XSS, title: XSS, state: XSS, detail: XSS, answer: XSS },
+          ],
+        },
+      ],
     }),
     ui.VisualStrip({ kind: XSS, detail: XSS }),
     ui.Wait({ title: XSS, text: XSS }),
-    ui.Choices({ name: XSS, legend: XSS, options: [[XSS, XSS]], value: XSS }),
     ui.Checkbox({ id: XSS, label: XSS, help: XSS }),
   ].join('');
   assert.ok(!html.includes('<img'), 'no markup from a plain value');
@@ -117,57 +128,50 @@ test('Option: only a staged answer can be cleared, and a locked option is disabl
   );
 });
 
-test('Option: the marker covers the bold first sentence, or all the text when there is none', () => {
+test('Option: the bold first words are its title, and other bold text stays in the line', () => {
+  const option = (textHtml: string) => ui.Option({ q: 'q', k: 'A', textHtml });
   assert.match(
-    ui.Option({
-      q: 'q',
-      k: 'A',
-      textHtml: '<strong>Merge.</strong> Each field.',
-      checked: true,
-      state: 'decided',
-    }),
-    /<mark class="g-marker"><strong>Merge\.<\/strong><\/mark> Each field\./,
+    option('<strong>Merge.</strong> Each <strong>field</strong>.'),
+    /<strong class="g-option-title">Merge\.<\/strong> Each <strong>field<\/strong>\./,
   );
-  assert.match(
-    ui.Option({
-      q: 'q',
-      k: 'A',
-      textHtml: 'Merge each field.',
-      checked: true,
-      state: 'decided',
-    }),
-    /<mark class="g-marker">Merge each field\.<\/mark>/,
-  );
-  assert.ok(
-    !ui
-      .Option({ q: 'q', k: 'A', textHtml: 'x', checked: true, state: 'staged' })
-      .includes('<mark'),
-    'a staged answer is not marked as decided',
+  assert.doesNotMatch(
+    option('Merge each <strong>field</strong>.'),
+    /g-option-title/,
   );
 });
 
-test('Ratings: axes grouped by value in a fixed order, unrated and unknown values left out', () => {
+test('Ratings: 1 cell for each axis in its own column, unrated and unknown values left out', () => {
   const axes = [
     { key: 'ux', name: 'User experience' },
-    { key: 'roi', name: 'ROI' },
-    { key: 'risk', name: 'Risk' },
     { key: 'x', name: 'Extra' },
+    { key: 'risk', name: 'Risk' },
   ];
   assert.equal(
     ui.Ratings({
       axes,
-      ratings: {
-        ux: 'poor',
-        roi: 'good',
-        risk: 'good',
-        x: 'toString' as never,
-      },
+      ratings: { ux: 'poor', risk: 'good', x: 'toString' as never },
     }),
-    '<p class="g-ratings"><strong>Good:</strong> ROI, risk. <strong>Poor:</strong> user experience.</p>',
+    '<ul class="g-ratings">' +
+      '<li style="--column:1" data-value="poor"><span class="g-rating-axis">User experience: </span><span class="g-rating">Poor</span></li>' +
+      '<li style="--column:3" data-value="good"><span class="g-rating-axis">Risk: </span><span class="g-rating">Good</span></li>' +
+      '</ul>',
   );
-  assert.match(ui.Ratings({ axes, ratings: { ux: 'na' } }), /Does not apply:/);
+  assert.match(ui.Ratings({ axes, ratings: { ux: 'na' } }), /Does not apply/);
   assert.equal(ui.Ratings({ axes, ratings: null }), '');
   assert.equal(ui.Ratings({ axes, ratings: {} }), '');
+});
+
+test('OptionSheet: column heads for 1 to 4 axes, and no table for more', () => {
+  const axes = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ key: `a${i}`, name: `Axis ${i}` }));
+  const sheet = (n: number) =>
+    ui.OptionSheet({ labelledBy: 'q4-title', axes: axes(n), options: ['x'] });
+  assert.match(sheet(4), /class="g-sheet g-sheet-table" style="--axes:4"/);
+  assert.match(
+    sheet(4),
+    /<div class="g-axes" aria-hidden="true"><span>Axis 0</,
+  );
+  for (const n of [0, 5]) assert.doesNotMatch(sheet(n), /g-axes|g-sheet-table/);
 });
 
 test('OptionSheet: a radio group or a group, named by the question', () => {
@@ -196,47 +200,46 @@ test('OwnAnswer: a field while open, the text when staged or decided, nothing wh
   );
   assert.match(
     ui.OwnAnswer({ q: 'q4', state: 'decided', answerHtml: 'Mine' }),
-    /<mark class="g-marker">Mine<\/mark>/,
+    /<p class="g-own-text">Mine<\/p>/,
   );
   assert.equal(ui.OwnAnswer({ q: 'q4', locked: true }), '');
 });
 
-test('QuickCheck: an Accept button while open, the staged answer after that', () => {
-  const open = ui.QuickCheck({
-    id: 'q5',
-    titleHtml: 'Where?',
-    answerHtml: 'A. In the database.',
-    acceptLabel: 'Accept A',
-    links: [],
-  });
-  assert.match(open, /data-act="accept"/);
-  assert.match(open, /Accept A<span class="g-sr"> for Q5/);
-  const staged = ui.QuickCheck({
-    id: 'q5',
-    titleHtml: 'Where?',
-    answerHtml: 'A. In the database.',
-    acceptLabel: 'Accept A',
-    state: 'staged',
-    links: [],
-  });
-  assert.ok(!staged.includes('data-act="accept"'));
-  assert.match(staged, /data-act="clear"/);
+test('icons are hidden from a screen reader', () => {
+  const html = [
+    ui.StateLabel({ state: 'staged' }),
+    ui.Banner({ tone: 'warn', title: 'x' }),
+    ui.ProsCons({
+      id: 'q',
+      rows: [{ k: 'A', prosHtml: ['x'], consHtml: ['y'] }],
+    }),
+  ].join('');
+  assert.equal(count(html, '<svg'), 4);
+  assert.equal(count(html, 'aria-hidden="true"'), 4);
 });
 
-test('Decision: marked when decided, not marked when deferred', () => {
-  assert.match(
-    ui.Decision({ id: 'q1', titleHtml: 'Unit?', answerHtml: 'Each field.' }),
-    /<mark[^>]*>Each field\.<\/mark>.*Change/s,
+test('ToolGroup: the parts of 1 control have 1 name, and an empty group is nothing', () => {
+  assert.equal(
+    ui.ToolGroup({ label: 'Visual', tools: ['<a></a>', false, '<b></b>'] }),
+    '<div class="g-group" role="group" aria-label="Visual"><a></a><b></b></div>',
   );
-  const d = ui.Decision({
-    id: 'q7',
-    titleHtml: 'Badge?',
-    deferred: true,
-    action: 'Read',
+  assert.equal(ui.ToolGroup({ label: 'Visual', tools: ['', false] }), '');
+});
+
+test('Button: a count is a part of the name', () => {
+  const button = ui.Button({ label: 'Terms', icon: 'book', count: 2 });
+  assert.match(button, /<svg.*<\/svg>Terms <span class="g-count">2<\/span>/);
+  assert.doesNotMatch(ui.Button({ label: 'Terms', count: 0 }), /g-count/);
+});
+
+test('ThemeToggle: its name has the theme and the next one, and each theme has its own icon', () => {
+  const icons = (['system', 'light', 'dark'] as const).map((theme) => {
+    const html = ui.ThemeToggle({ theme, next: 'dark' });
+    assert.ok(html.includes(`aria-label="Theme: ${theme}. Change to dark."`));
+    return /<svg.*<\/svg>/.exec(html)![0];
   });
-  assert.ok(!d.includes('<mark'));
-  assert.match(d, /Deferred/);
-  assert.match(d, /Read/);
+  assert.equal(new Set(icons).size, 3);
+  for (const icon of icons) assert.match(icon, /aria-hidden="true"/);
 });
 
 test('Message: only a staged message can be removed', () => {
@@ -266,59 +269,51 @@ test('Banner: a warning interrupts, other news waits', () => {
   );
 });
 
-test('ActionBar: only the summary is announced, so the timer stays silent; small screens get More', () => {
+test('ActionBar: only the summary is announced, so the timer stays silent', () => {
   const bar = ui.ActionBar({
     signal: 'working',
     status: 'Sent 3',
     detail: 'Agent working · 1m 12s',
-    tools: [ui.Button({ label: 'Terms' })],
-    primary: ui.Button({ label: 'Send' }),
+    actions: [ui.Button({ label: 'Send' })],
   });
   assert.equal(count(bar, 'role="status"'), 1);
   assert.match(bar, /role="status">Sent 3</);
-  assert.match(bar, /g-bar-more/);
   assert.equal(count(bar, '>Send<'), 1);
-  assert.equal(
-    count(
-      ui.ActionBar({
-        status: 'x',
-        primary: ui.Button({ label: 'Send' }),
-        narrowPrimary: ui.Button({ label: 'Finish' }),
-      }),
-      '>Finish<',
-    ),
-    1,
-  );
 });
 
-test('ReadingMap: links to the questions and names the current one', () => {
-  const map = ui.ReadingMap({
+test('QuestionList: links with the title, the state and your answer, and the current one', () => {
+  const list = ui.QuestionList({
     rounds: [
       {
         label: 'Round 2',
-        current: true,
         items: [
           {
-            label: 'Q4',
-            href: '#q4',
-            state: 'Staged',
-            pending: true,
-            lines: 12,
+            id: 'q4',
+            title: 'Who wins?',
+            state: 'Open',
+            detail: 'Decide carefully',
             current: true,
           },
-          { label: 'Q1', href: '#q1', state: 'Decided', decided: true },
+          {
+            id: 'q1',
+            title: 'Which unit?',
+            state: 'Decided',
+            answer: 'A',
+            kind: 'decided',
+          },
         ],
       },
     ],
-    left: '3 minutes left to read',
   });
-  assert.match(map, /<nav[^>]*aria-label="Reading map"/);
-  assert.match(map, /href="#q4" aria-current="true"/);
-  assert.match(map, /g-map-decided/);
-  assert.equal(
-    map.match(/g-map-pending/g).length,
-    1,
-    'only an answer that is staged or sent is bold',
+  assert.match(list, /href="#q4" aria-current="true"/);
+  assert.equal(count(list, 'aria-current'), 1);
+  assert.match(list, /Who wins\?/);
+  assert.match(list, /<b>Decide carefully<\/b>/);
+  assert.equal(count(list, 'g-answer'), 1, 'only an answer has the badge');
+  assert.match(
+    list,
+    /<span class="g-answer">A<\/span><span class="g-sr"><span>Decided/,
+    'the answer shows the state, and a screen reader gets the word',
   );
 });
 
@@ -338,25 +333,24 @@ const contrast = (a, b) => {
   const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
   return (x + 0.05) / (y + 0.05);
 };
-const GROUNDS = ['bg', 'sheet', 'selected', 'note'];
+const GROUNDS = ['canvas', 'surface', 'surface-subtle'];
+const STATES = ['staged', 'sent', 'decided', 'deferred', 'reopened'];
 type Pair = [fg: string, bg: string, min: number];
 const PAIRS: Pair[] = [
   ...GROUNDS.flatMap((g): Pair[] => [
     ['ink', g, 4.5],
     ['ink-muted', g, 4.5],
-    ['link', g, 4.5],
+    ['control', g, 3],
   ]),
-  ['control', 'bg', 3],
-  ['control', 'sheet', 3],
-  ['link', 'flag', 4.5],
-  ['ink', 'quiet', 4.5],
-  ['on-marker', 'marker', 4.5],
+  ...STATES.flatMap((state): Pair[] => [
+    ['ink', `state-${state}`, 4.5],
+    ['ink-muted', `state-${state}`, 4.5],
+  ]),
+  ['ink', 'surface-tonal', 4.5],
+  ['ink-muted', 'surface-tonal', 4.5],
   ['on-primary', 'primary', 4.5],
-  ['on-recommend', 'recommend', 4.5],
-  ['on-warn', 'warn', 4.5],
-  ['error', 'warn', 3],
-  ['error', 'sheet', 3],
-  ['ok', 'sheet', 3],
+  ['on-disabled', 'disabled', 4.5],
+  ['accent', 'accent-tint', 4.5],
 ];
 for (const theme of ['light', 'dark'])
   test(`tokens: WCAG AA contrast in the ${theme} theme`, () => {

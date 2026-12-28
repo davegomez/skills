@@ -20,7 +20,10 @@ const AXES = [
 ];
 const rate = (...v: Rating[]) =>
   Object.fromEntries(AXES.map((a, i) => [a.key, v[i]!]));
-const REC = { label: 'Recommended', tone: 'recommended' } as const;
+const MANY_AXES = ['Reach', 'Price', 'Speed', 'Trust', 'Effort'].map(
+  (name) => ({ key: name, name }),
+);
+const REC = { label: 'Recommended', tone: 'agent' } as const;
 
 type Props<
   K extends {
@@ -42,9 +45,8 @@ type Look = {
   own?: Partial<Props<'OwnAnswer'>>;
   tags?: string[];
   action?: { label: string; state: ui.Mark };
-  discussion?: Partial<Talk>;
+  accept?: string;
   locked?: boolean;
-  links?: string[];
 };
 type Talk = Props<'Discussion'> & { value: string };
 const Q4: Sample = {
@@ -141,7 +143,7 @@ const Q7: Sample = {
     { k: 'A', textHtml: '<strong>“Waiting to sync”</strong>' },
     {
       k: 'B',
-      flag: { label: 'My lean' },
+      flag: { label: 'My lean', tone: 'agent' },
       textHtml: '<strong>“Saved on this phone”</strong>',
       whyLabel: 'Why I lean to B',
       whyHtml: 'It tells the person that the work is safe.',
@@ -161,16 +163,7 @@ const THREAD: [who: string, time: string, html: string][] = [
 let serial = 0;
 function question(
   q: Sample,
-  {
-    states = {},
-    was = {},
-    own = {},
-    tags,
-    action,
-    discussion,
-    locked,
-    links,
-  }: Look = {},
+  { states = {}, was = {}, own = {}, tags, action, accept, locked }: Look = {},
 ) {
   const id = q.id + (serial++ ? `-${serial}` : '');
   const options = q.options.map((o) =>
@@ -190,11 +183,10 @@ function question(
     parts: [
       ui.QuestionHead({ ...q, id, tags }),
       action && ui.StagedAction({ q: id, ...action }),
-      q.multi &&
-        ui.SelectHint({ q: id, acceptLabel: 'Accept the recommended A + B' }),
       ui.OptionSheet({
         labelledBy: `${id}-title`,
         multi: q.multi,
+        axes: q.options.some((o) => o.ratings) ? AXES : [],
         options,
         own: ui.OwnAnswer({ q: id, locked, ...own }),
         ...(q.multi
@@ -205,13 +197,13 @@ function question(
           : {}),
       }),
       !locked &&
-        ui.Links({
-          links: links || [
-            ui.TextLink({ label: 'Explore deeper', about: `question ${id}` }),
-            ui.TextLink({ label: 'Defer this question', about: id }),
+        ui.QuestionFoot({
+          links: [ui.TextLink({ label: 'Defer this question', about: id })],
+          actions: [
+            accept && btn(accept, { variant: 'primary', about: id }),
+            btn('Next open question', { about: id }),
           ],
         }),
-      discussion && talk(id, discussion),
     ],
   });
 }
@@ -226,6 +218,7 @@ const talk = (
   }: Partial<Talk> = {},
 ) =>
   ui.Discussion({
+    id,
     messages,
     composer: ui.Composer({
       q: id,
@@ -241,118 +234,150 @@ const staged = ui.Message({
   html: 'Then keep the old photo in the history too.',
   data: { act: 'remove', i: 0 },
 });
-const quick = (
-  q: Partial<Props<'QuickCheck'>> & { id: string; titleHtml: string },
-  props?: Partial<Props<'QuickCheck'>>,
-) => {
-  const id = `${q.id}-${++serial}`;
-  return ui.QuickCheck({
-    answerHtml: 'A. In the app database.',
-    acceptLabel: 'Accept A',
-    links: [
-      ui.TextLink({ label: 'Read the 2 options', about: `of ${id}` }),
-      ui.TextLink({ label: 'Ask a question', about: `about ${id}` }),
-    ],
-    whyHtml: 'A crash cannot separate the edits from their reports.',
-    ...q,
-    id,
-    ...props,
-  });
-};
-const Q6 = {
-  id: 'q6',
-  levelName: 'Skim',
-  reason: 'Low stakes',
-  titleHtml: 'When does a failed sync try again?',
-  answerHtml: 'A. After 1, 5, and 15 minutes.',
-  whyHtml: '',
-};
 type ButtonLook = Partial<Props<'Button'>>;
 const btn = (label: string, props?: ButtonLook) =>
   ui.Button({ label, ...props });
-const tools = (props: { visual?: ButtonLook; finish?: ButtonLook } = {}) => [
-  btn('Terms · 6'),
-  btn('Visualize', props.visual),
-  btn('Settings'),
-  btn('Finish grill', props.finish),
+let checkboxes = 0; // not serial: that one names the questions
+const tools = (visual?: ButtonLook) => [
+  ui.ToolGroup({
+    label: 'Visual',
+    tools: [
+      btn('Visualize', { icon: 'visual', ...visual }),
+      ui.Checkbox({
+        id: `sub-${++checkboxes}`,
+        label: 'Use subagent',
+        help: 'A subagent draws the visual while the agent continues the grill.',
+        checked: true,
+      }),
+    ],
+  }),
+  btn('Terms', { icon: 'book', count: 6 }),
+  ui.ThemeToggle({ theme: 'system', next: 'dark' }),
 ];
 const send = (label = 'Send to Agent', disabled = false) =>
   btn(label, { variant: 'primary', disabled });
 const off = { disabled: true };
 const S3 = '3 staged: Q4 → B, +1 message · Q5 → A';
 
-export function mainBody() {
-  serial = 0;
-  const map = ui.ReadingMap({
-    left: '3 minutes left to read',
-    rounds: [
+const PROS_CONS = [
+  {
+    k: 'A',
+    prosHtml: ['Nobody must decide', 'No new screen'],
+    consHtml: ['A safety note can disappear'],
+  },
+  {
+    k: 'B',
+    prosHtml: ['Few questions for people'],
+    consHtml: ['1 more comparison in each sync'],
+  },
+];
+const LIST: ui.ListRound[] = [
+  {
+    label: 'Round 1',
+    items: [
       {
-        label: 'Round 1',
-        items: ['Q1', 'Q2', 'Q3'].map((label) => ({
-          label,
-          href: `#${label.toLowerCase()}`,
-          state: 'Decided',
-          decided: true,
-        })),
+        id: 'q1',
+        title: 'What is the unit of sync?',
+        state: 'Decided',
+        answer: 'A',
+        kind: 'decided',
       },
       {
-        label: 'Round 2',
-        current: true,
-        items: [
-          {
-            label: 'Q4',
-            href: '#q4',
-            state: 'Staged',
-            pending: true,
-            lines: 12,
-            current: true,
-          },
-          {
-            label: 'Q5',
-            href: '#q5-2',
-            state: 'Staged',
-            pending: true,
-            lines: 4,
-          },
-          { label: 'Q6', href: '#q6-3', state: 'Open', lines: 2 },
-        ],
+        id: 'q2',
+        title: 'Who can edit offline?',
+        state: 'Decided',
+        answer: 'Text',
+        kind: 'decided',
+      },
+      {
+        id: 'q3',
+        title: 'How long does the phone keep offline edits?',
+        state: 'Deferred',
+        kind: 'deferred',
       },
     ],
+  },
+  {
+    label: 'Round 2',
+    items: [
+      {
+        id: 'q4',
+        title: 'Two people edit the same report offline. Who wins?',
+        state: 'Staged',
+        kind: 'staged',
+        answer: 'B',
+        current: true,
+      },
+      {
+        id: 'q7',
+        title: 'What does the sync badge say?',
+        state: 'Open',
+        detail: 'Your call, updated',
+      },
+      {
+        id: 'q8',
+        title: 'Which files can people add offline?',
+        state: 'Sent',
+        kind: 'sent',
+        answer: 'A + B',
+      },
+      {
+        id: 'q9',
+        title: 'What is the name of this feature in the app?',
+        state: 'Staged',
+        kind: 'staged',
+        answer: 'Text',
+      },
+      {
+        id: 'q10',
+        title: 'Who can see an edit that waits?',
+        state: 'Reopened',
+        kind: 'reopened',
+      },
+    ],
+  },
+];
+
+/** The same frame as page.html. */
+export function mainBody() {
+  serial = 0;
+  const head = ui.PageHead({
+    title: 'Offline sync',
+    path: 'docs/offline-sync-design.md',
+    intentHtml:
+      'Let field teams edit reports with no connection, then merge the edits.',
+    tools: tools(),
   });
-  const decisions = (
-    [
-      ['q1', 'What is the unit of sync?', 'Each field syncs on its own.'],
-      ['q2', 'Who can edit offline?', 'Each person on the field team.'],
-      [
-        'q3',
-        'How long does the phone keep offline edits?',
-        '30 days, then the app asks the person to connect.',
-      ],
-    ] as const
-  ).map(([id, titleHtml, answerHtml]) =>
-    ui.Decision({ id, titleHtml, answerHtml }),
-  );
-  return `<div class="g-page">${map}<main class="g-doc">${ui.DocumentHead({ title: 'Offline sync', intentHtml: 'Let field teams edit reports with no connection, then merge the edits. The result goes to docs/offline-sync-design.md.' })}
-    <div class="g-decisions">${decisions.join('')}</div>${ui.SectionHead({ title: 'Round 2', detail: '1 difficult decision and 2 quick checks' })}
-    ${question(Q4, { states: { B: 'staged' }, discussion: { messages: [...THREAD.map(([who, time, html]) => ui.Message({ who, time, html })), staged] } })}
-    ${ui.SectionHead({ title: '2 quick checks', detail: 'The agent proposes an answer. Accept it, or read the options.' })}${quick(Q5, { state: 'staged', answerHtml: '<strong>A.</strong> In the app database.' })}${quick(Q6)}</main></div>
-    <div style="position:sticky;bottom:0">${ui.ActionBar({ status: S3, detail: 'Agent waiting for you · since 14:32', tools: tools(), primary: send('Send 3 to Agent') })}</div>`;
+  const list = `${ui.Note({ html: 'I read <code>sync.ts</code>.' })}<nav aria-label="Questions">${ui.QuestionList({ rounds: LIST })}</nav>`;
+  const discussion = talk('q4', {
+    before: ui.ProsCons({
+      id: 'q4',
+      rows: PROS_CONS,
+      action: ui.TextLink({ label: 'Explore again' }),
+    }),
+    messages: [
+      ...THREAD.map(([who, time, html]) => ui.Message({ who, time, html })),
+      staged,
+    ],
+  });
+  const bar = ui.ActionBar({
+    status: S3,
+    detail: 'Agent waiting for you · since 14:32',
+    actions: [btn('Finish grill'), send('Send 3 to Agent')],
+  });
+  return `<div class="g-app">${head}<div class="g-page"><div class="g-side">${list}</div><div class="g-work"><main class="g-doc"><div class="g-switch">${btn('Question 4 of 6')}</div>${question(Q4, { states: { B: 'staged' } })}</main><aside class="g-talk" aria-label="Discussion">${discussion}</aside></div></div><div class="g-dock">${bar}</div></div>`;
 }
 
 export function stateCells(): [name: string, html: string][] {
   serial = 0;
   type BarLook = Props<'ActionBar'> & {
-    visual?: ButtonLook;
     finish?: ButtonLook;
     send?: string;
     sendOff?: boolean;
-    narrow?: string;
   };
   const bar = (p: BarLook) =>
     ui.ActionBar({
-      tools: tools(p),
-      primary: send(p.send, p.sendOff),
-      narrowPrimary: p.narrow,
+      actions: [btn('Finish grill', p.finish), send(p.send, p.sendOff)],
       ...p,
     });
   const terms = [
@@ -368,7 +393,7 @@ export function stateCells(): [name: string, html: string][] {
     }),
   ];
   return [
-    ['Open', question(Q5)],
+    ['Open', question(Q5, { accept: 'Accept A' })],
     ['Answer staged', question(Q5, { states: { A: 'staged' } })],
     ['Answer sent', question(Q5, { states: { A: 'sent' } })],
     ['Answer decided', question(Q5, { states: { A: 'decided' } })],
@@ -436,7 +461,6 @@ export function stateCells(): [name: string, html: string][] {
             titleHtml: 'What is the name of this feature in the app?',
           }),
           ui.Suggestion({
-            q: 'q9',
             textHtml: 'Work offline',
             whyHtml:
               'It is short, and people know these words from other apps.',
@@ -450,21 +474,28 @@ export function stateCells(): [name: string, html: string][] {
         ],
       }),
     ],
-    ['Quick check', quick(Q5)],
-    ['Quick check staged', quick(Q5, { state: 'staged' })],
-    ['Quick check sent', quick(Q5, { state: 'sent' })],
     [
-      'Quick check, your call',
-      quick(Q7, {
-        lead: 'My lean:',
-        answerHtml: 'B. “Saved on this phone”',
-        acceptLabel: 'Accept B',
+      'More than 4 axes: the ratings stay below the option',
+      ui.OptionSheet({
+        labelledBy: 'q9-title',
+        axes: MANY_AXES,
+        options: ['A', 'B'].map((k) =>
+          ui.Option({
+            q: 'many',
+            k,
+            textHtml: '<strong>Photos.</strong> Most reports have 2 to 6.',
+            axes: MANY_AXES,
+            ratings: Object.fromEntries(
+              MANY_AXES.map(({ key }, i) => [
+                key,
+                (['good', 'mixed', 'poor', 'na'] as const)[i % 4]!,
+              ]),
+            ),
+          }),
+        ),
       }),
     ],
-    [
-      'Decision, long and deferred',
-      `<div class="g-decisions">${ui.Decision({ id: 'q3', titleHtml: 'What does the app do when a different person signs in?', answerHtml: 'The app keeps the edits for the first person, encrypts them, and shows the second person only the number of edits that wait.' })}${ui.Decision({ id: 'q6', titleHtml: 'What does the sync badge say?', deferred: true })}</div>`,
-    ],
+    ['List of questions', ui.QuestionList({ rounds: LIST })],
     ['No messages', talk('t1', { messages: [] })],
     [
       'Message sent, text typed',
@@ -480,23 +511,7 @@ export function stateCells(): [name: string, html: string][] {
         older: ui.TextLink({ label: 'Show 8 older messages' }),
       }),
     ],
-    [
-      'Pros and cons',
-      ui.ProsCons({
-        rows: [
-          {
-            k: 'A',
-            prosHtml: ['Nobody must decide', 'No new screen'],
-            consHtml: ['A safety note can disappear'],
-          },
-          {
-            k: 'B',
-            prosHtml: ['Few questions for people'],
-            consHtml: ['1 more comparison in each sync'],
-          },
-        ],
-      }),
-    ],
+    ['Pros and cons', ui.ProsCons({ id: 't3', rows: PROS_CONS })],
     [
       'Note',
       ui.Note({
@@ -547,55 +562,14 @@ export function stateCells(): [name: string, html: string][] {
       }),
     ],
     [
-      'Settings',
-      ui.Panel({
-        id: 'p3',
-        title: 'Settings',
-        open: true,
-        children: [
-          ui.Choices({
-            name: 'theme',
-            legend: 'Theme',
-            options: [
-              ['system', 'System'],
-              ['light', 'Light'],
-              ['dark', 'Dark'],
-            ],
-            value: 'system',
-          }),
-          ui.Checkbox({
-            id: 'sub',
-            label: 'Use a subagent for the visual',
-            help: 'The agent can continue the grill while the subagent draws.',
-            checked: true,
-          }),
-        ],
-      }),
-    ],
-    [
-      'More',
-      ui.Panel({
-        id: 'p4',
-        title: 'More',
-        open: true,
-        children: [
-          ...tools(),
-          ui.QuestionList({
-            items: [
-              { label: 'Q4', href: '#q4', state: 'Open, difficult' },
-              { label: 'Q1–Q3', href: '#q1', state: 'Decided' },
-            ],
-          }),
-        ],
-      }),
+      'Theme toggle',
+      `<div class="g-row">${(['system', 'light', 'dark'] as const).map((theme) => ui.ThemeToggle({ theme, next: 'light' })).join('')}</div>`,
     ],
     [
       'Pros and cons requested',
-      ui.Links({
-        links: [
-          ui.Busy({ label: 'The agent writes the pros and cons' }),
-          ui.TextLink({ label: 'Defer this question' }),
-        ],
+      ui.ProsCons({
+        id: 't4',
+        action: ui.Busy({ label: 'The agent writes the pros and cons' }),
       }),
     ],
     [
@@ -609,7 +583,7 @@ export function stateCells(): [name: string, html: string][] {
         ui.VisualStrip({
           kind: 'Prototype',
           detail: 'version 2 is older than your last decisions',
-          action: btn('Draw it again', { variant: 'soft' }),
+          action: btn('Draw it again'),
         }),
         ui.VisualStrip({
           tone: 'warn',
@@ -642,7 +616,6 @@ export function stateCells(): [name: string, html: string][] {
         signal: 'working',
         detail: 'Agent working · 1m 12s',
         sendOff: true,
-        visual: off,
         finish: off,
       }),
     ],
@@ -662,16 +635,13 @@ export function stateCells(): [name: string, html: string][] {
         detail: 'Finish writes the design doc',
         finish: { variant: 'primary' },
         sendOff: true,
-        narrow: btn('Finish grill', { variant: 'primary' }),
       }),
     ],
     [
-      'Bar: first visual in progress',
-      bar({
-        status: 'Nothing staged',
-        detail: 'Agent waiting for you · since 14:32',
-        visual: { label: 'Drawing', busy: true },
-        sendOff: true,
+      'Head: first visual in progress',
+      ui.PageHead({
+        title: 'Offline sync',
+        tools: tools({ label: 'Drawing', busy: true }),
       }),
     ],
     [
@@ -689,18 +659,17 @@ export function stateCells(): [name: string, html: string][] {
         signal: 'done',
         status: '6 decisions, 1 deferred',
         detail: 'Finished at 15:06',
-        tools: [btn('Terms · 6'), btn('Settings')],
       }),
     ],
   ];
 }
 export const statesBody = () =>
-  `<style>.cell{margin-bottom:56px}.cell>.name{margin:0 0 14px;font-size:1rem}.cell .g-panel{position:static;margin:0}</style><div class="g-page"><main class="g-doc"><h1 class="g-sr">Component states</h1>${stateCells()
+  `<style>.cell{margin-bottom:56px}.cell>.name{margin:0 0 14px;font-size:1rem}.cell .g-panel{position:static;margin:0}.cell .g-question{padding:0}.cell .g-foot{position:static}.states{max-width:820px;margin:auto;padding:24px 16px}</style><main class="states g-doc" style="display:block"><h1 class="g-sr">Component states</h1>${stateCells()
     .map(
       ([name, html]) =>
         `<div class="cell"><h2 class="name g-muted">${esc(name)}</h2>${html}</div>`,
     )
-    .join('')}</main></div>`;
+    .join('')}</main>`;
 
 // The link points at the real ui.css, so its relative font addresses work.
 export const document = (

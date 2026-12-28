@@ -3,7 +3,6 @@ import { esc } from '../lib/html.ts';
 import {
   type Action,
   type Answer,
-  type Choice,
   DEFAULT_AXES,
   isOpen,
   type Level,
@@ -13,11 +12,11 @@ import {
 import { md } from './markdown.ts';
 import {
   canAct,
-  currentRound,
   draftOf,
   drawnVisual,
   duration,
   grillKey,
+  hasNewReply,
   isAllSettled,
   isBadLink,
   isDrawingStuck,
@@ -32,6 +31,7 @@ import {
   local,
   pendingActions,
   pendingOn,
+  questionOf,
   screen,
   sendError,
   sendGate,
@@ -49,45 +49,40 @@ import {
   Busy,
   Button,
   Checkbox,
-  Choices,
   Composer,
   Confirm,
-  Decision,
   Discussion,
-  DocumentHead,
-  Links,
-  type MapItem,
-  type MapRound,
+  type ListItem,
+  type ListRound,
   type Mark,
   Message,
   Note,
   Option,
   OptionSheet,
   OwnAnswer,
+  PageHead,
   Panel,
   ProsCons,
   Question,
+  QuestionFoot,
   QuestionHead,
   QuestionList,
-  QuickCheck,
-  ReadingMap,
-  SectionHead,
-  SelectHint,
   type SignalKind,
   StagedAction,
   Suggestion,
   Term,
   TermList,
   TextLink,
+  type Theme,
+  ThemeToggle,
+  ToolGroup,
   VisualStrip,
   Wait,
 } from './ui.ts';
 
 const LAST_MESSAGES = 6;
-const WORDS_IN_LINE = 12;
-const WORDS_IN_MINUTE = 200;
 
-/** In the order of the page: first the questions that need the most of your attention. */
+/** In the order of the list: first the questions that need the most of your attention. */
 const LEVEL_TEXT: Record<Level, [name: string, meaning: string]> = {
   careful: [
     'Decide carefully',
@@ -120,24 +115,6 @@ function timeOf(iso?: string) {
     ? ''
     : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
-/** The short form of an option: its bold first words, else all of it. */
-const gist = (text = '') =>
-  /^\s*\*\*(?!\s)([^*]+?)\*\*/.exec(text)?.[1] ?? text;
-
-function answerHtml(
-  q: QuestionData,
-  answer?: Choice,
-  { hasLetters = false } = {},
-) {
-  const keys = keysOf(answer);
-  if (!keys.length) return md(answer?.text);
-  const parts = keys.map((key) => {
-    const text = md(gist(q.options?.find(({ k }) => k === key)?.text ?? key));
-    return hasLetters ? `<strong>${esc(key)}.</strong> ${text}` : text;
-  });
-  return parts.join(hasLetters ? ' ' : ' + ');
-}
-
 const actionLink = (label: string, act: string, q: string, disabled = false) =>
   TextLink({ label, about: `(${nameOf(q)})`, disabled, data: { act, q } });
 
@@ -170,32 +147,26 @@ function moveOf(q: QuestionData): Move {
 
 /** A question that the agent can almost answer alone. */
 const isQuickType = (q: QuestionData) =>
-  Boolean(q.level) &&
-  q.level !== 'careful' &&
-  (keysOf(q.rec).length > 0 || Boolean(q.rec.text));
+  Boolean(q.level) && q.level !== 'careful' && hasRec(q);
+const hasRec = (q: QuestionData) =>
+  keysOf(q.rec).length > 0 || Boolean(q.rec.text);
 const hasDraft = (q: QuestionData) =>
   Boolean(draftOf(q.id, 'free') || draftOf(q.id, 'thread'));
 const hasTalk = (q: QuestionData) =>
   Boolean(q.thread?.length || local.staged[q.id]?.thread?.length) ||
   pendingOn(q.id).some(({ type }) => type === 'thread' || type === 'explore');
-const isQuick = (q: QuestionData) =>
-  isQuickType(q) &&
-  isOpen(q) &&
-  !local.opened[q.id] &&
-  !q.explore &&
-  !hasTalk(q) &&
-  !hasDraft(q);
-/** A settled question is one row, until you open it or change it. */
-const isRow = (q: QuestionData) =>
-  !isOpen(q) &&
-  !local.opened[q.id] &&
-  (isLocked() ||
-    !(local.staged[q.id] || hasDraft(q) || pendingOn(q.id).length));
-/** Low-stakes questions that one button accepts together. */
+/** Low-stakes questions that one button accepts together. You wrote nothing on them. */
 export const skims = () =>
   state.questions.filter(
-    (q) => q.level === 'skim' && isQuick(q) && !moveOf(q).mark,
+    (q) =>
+      q.level === 'skim' &&
+      hasRec(q) &&
+      isUnanswered(q) &&
+      !q.explore &&
+      !hasTalk(q) &&
+      !hasDraft(q),
   );
+const isUnanswered = (q: QuestionData) => isOpen(q) && !moveOf(q).mark;
 
 function rounds(): [round: number, questions: QuestionData[]][] {
   const order = Object.keys(LEVEL_TEXT);
@@ -214,7 +185,22 @@ function rounds(): [round: number, questions: QuestionData[]][] {
     });
 }
 
-// ---- a question ----
+const inOrder = () => rounds().flatMap(([, questions]) => questions);
+/** The next question that waits for you: after this one, else from the start. */
+export function nextQuestion(from = local.at) {
+  const all = inOrder();
+  const start = all.findIndex(({ id }) => id === from) + 1;
+  return [...all.slice(start), ...all.slice(0, start)].find(
+    (q) => q.id !== from && isUnanswered(q),
+  );
+}
+/** The first open question of the last round, else the first question. */
+export function firstQuestion() {
+  const last = rounds().at(-1)?.[1] ?? [];
+  return last.find(isUnanswered) ?? nextQuestion('') ?? inOrder()[0];
+}
+
+// ---- the discussion ----
 const messageHtml = ({ who, at, text }: MessageData) =>
   Message({
     who: who === 'agent' ? 'Agent' : 'You',
@@ -227,11 +213,12 @@ type Talk = {
   sent: Action[];
   staged?: string[];
   about: string;
+  before?: string;
 };
 type TalkText = { title?: string; empty?: string; label?: string };
 function discussionHtml(
   id: string,
-  { thread = [], sent, staged = [], about }: Talk,
+  { thread = [], sent, staged = [], about, before }: Talk,
   text: TalkText = {},
 ) {
   const hidden = screen.allMessages.has(id)
@@ -251,13 +238,15 @@ function discussionHtml(
       }),
     ),
   ];
-  if (isLocked() && !messages.length) return '';
+  if (isLocked() && !messages.length && !before) return '';
   const { title, empty, label } = text;
   const older = `Show ${count(hidden, 'older message')}`;
   const value = local.drafts[id]?.thread;
   return Discussion({
+    id,
+    before,
     title,
-    empty,
+    empty: isLocked() ? 'No messages.' : empty,
     messages,
     older: hidden && TextLink({ label: older, data: { act: 'older', q: id } }),
     composer:
@@ -266,6 +255,33 @@ function discussionHtml(
   });
 }
 
+function prosConsHtml(q: QuestionData) {
+  if (!q.options?.length || (isLocked() && !q.explore)) return '';
+  const label = q.explore ? 'Explore again' : 'Explore deeper';
+  const action = isExploring(q.id)
+    ? Busy({ label: 'The agent writes the pros and cons' })
+    : actionLink(label, 'explore', q.id, !canAct());
+  const rows = q.explore?.rows.map(({ option = '', pros = [], cons = [] }) => ({
+    k: option,
+    prosHtml: pros.map(md),
+    consHtml: cons.map(md),
+  }));
+  return ProsCons({ id: q.id, rows, action: !isLocked() && action });
+}
+
+export function talkHtml() {
+  const q = questionOf(local.at);
+  if (!q) return '';
+  return discussionHtml(q.id, {
+    thread: q.thread,
+    sent: pendingOn(q.id).filter(({ type }) => type === 'thread'),
+    staged: local.staged[q.id]?.thread,
+    about: `for ${nameOf(q.id)}`,
+    before: prosConsHtml(q),
+  });
+}
+
+// ---- the question ----
 function metaOf(q: QuestionData) {
   const reason = (q.levelReason ?? '').trim().replace(/\.$/, '');
   return {
@@ -281,43 +297,7 @@ function metaOf(q: QuestionData) {
 }
 
 function questionHtml(q: QuestionData) {
-  if (isQuick(q)) return quickHtml(q);
-  if (!isRow(q)) return fullHtml(q);
-  return Decision({
-    id: q.id,
-    titleHtml: esc(q.title),
-    answerHtml: answerHtml(q, q.answer),
-    deferred: q.status === 'deferred',
-    action: isLocked() && 'Read',
-  });
-}
-
-function quickHtml(q: QuestionData) {
-  const { mark, answer, other } = moveOf(q);
-  const keys = keysOf(q.rec);
-  const options = q.options?.length ?? 0;
-  const lean = q.level === 'yours' ? 'My lean:' : '';
-  return QuickCheck({
-    ...metaOf(q),
-    id: q.id,
-    multi: q.multi && Boolean(answer),
-    titleHtml: esc(q.title),
-    state: mark,
-    lead: keys.length ? lean : 'The agent suggests:',
-    answerHtml: other || answerHtml(q, answer ?? q.rec, { hasLetters: true }),
-    acceptLabel: joined(['Accept', keys.join(' + ')], ' '),
-    whyHtml: md(q.rec.why),
-    links: [
-      options
-        ? actionLink(`Read the ${count(options, 'option')}`, 'open', q.id)
-        : actionLink('Write a different answer', 'write', q.id),
-      actionLink('Ask a question', 'ask', q.id),
-    ],
-  });
-}
-
-function fullHtml(q: QuestionData) {
-  const { id, multi, options = [], rec, explore } = q;
+  const { id, multi, options = [], rec } = q;
   const locked = isLocked();
   const move = moveOf(q);
   const recKeys = keysOf(rec);
@@ -340,6 +320,8 @@ function fullHtml(q: QuestionData) {
       ? 'Your decision now'
       : '';
   };
+  const axes = state.axes ?? DEFAULT_AXES;
+  const hasRatings = !isYours && options.some((o) => o.ratings);
   const rows = options.map(({ k, text, ratings }) => {
     const isRec = recKeys.includes(k);
     const checked = keysOf(shown).includes(k);
@@ -352,13 +334,14 @@ function fullHtml(q: QuestionData) {
       state: checked ? mark : '',
       was: was(k),
       locked,
-      axes: state.axes ?? DEFAULT_AXES,
+      axes,
       ratings: isYours ? null : ratings,
       flag:
         isRec &&
-        (isYours
-          ? { label: 'My lean' }
-          : { label: 'Recommended', tone: 'recommended' }),
+        ({
+          label: isYours ? 'My lean' : 'Recommended',
+          tone: 'agent',
+        } as const),
       whyHtml: isRec && isWhyOnOption && why,
       whyLabel: isYours && `Why I lean to ${k}`,
     });
@@ -377,36 +360,6 @@ function fullHtml(q: QuestionData) {
     : '';
 
   const recNames = recKeys.join(' + ');
-  const exploreLink = isExploring(id)
-    ? Busy({ label: 'The agent writes the pros and cons' })
-    : actionLink(
-        explore ? 'Explore again' : 'Explore deeper',
-        'explore',
-        id,
-        !canAct(),
-      );
-  const links = [
-    options.length && exploreLink,
-    isOpen(q)
-      ? actionLink(OUTCOMES.defer, 'defer', id)
-      : actionLink(OUTCOMES.reopen, 'reopen', id),
-    local.opened[id] &&
-      (isQuickType(q) || !isOpen(q)) &&
-      actionLink('Close', 'fold', id),
-  ];
-  const prosCons = explore?.rows.map(
-    ({ option = '', pros = [], cons = [] }) => ({
-      k: option,
-      prosHtml: pros.map(md),
-      consHtml: cons.map(md),
-    }),
-  );
-  const thread = {
-    thread: q.thread,
-    sent: pendingOn(id).filter(({ type }) => type === 'thread'),
-    staged: local.staged[id]?.thread,
-    about: `for ${nameOf(id)}`,
-  };
 
   return Question({
     id,
@@ -417,29 +370,52 @@ function fullHtml(q: QuestionData) {
         titleHtml: esc(q.title),
         bodyHtml: md(q.body),
       }),
-      isSuggestion &&
-        Suggestion({ q: id, textHtml: md(rec.text), whyHtml: why, locked }),
+      isSuggestion && Suggestion({ textHtml: md(rec.text), whyHtml: why }),
       move.other &&
         StagedAction({ q: id, label: move.other, state: move.mark }),
       multi &&
         options.length &&
         !locked &&
-        SelectHint({
-          q: id,
-          acceptLabel: recNames && `Accept the recommended ${recNames}`,
-        }),
+        '<p class="g-hint"><b>Select 1 or more</b></p>',
       (rows.length || own || field) &&
         OptionSheet({
           labelledBy: `${id}-title`,
           multi: multi || !rows.length,
+          axes: hasRatings ? axes : [],
           options: rows,
           own: own + field,
           whyLabel: joined(['Why', recNames], ' '),
           whyHtml: !isWhyOnOption && !isSuggestion && why,
         }),
-      !locked && Links({ links }),
-      prosCons?.length && ProsCons({ rows: prosCons }),
-      discussionHtml(id, thread),
+      !locked && footHtml(q),
+    ],
+  });
+}
+
+function footHtml(q: QuestionData) {
+  const keys = keysOf(q.rec).join(' + ');
+  const next = nextQuestion(q.id);
+  // A difficult question has no Accept: you read the options, and you select one.
+  const canAccept =
+    isUnanswered(q) &&
+    hasRec(q) &&
+    (isQuickType(q) || Boolean(q.multi) || !keys);
+  const outcome = isOpen(q) ? 'defer' : 'reopen';
+  return QuestionFoot({
+    links: [actionLink(OUTCOMES[outcome], outcome, q.id)],
+    actions: [
+      canAccept &&
+        Button({
+          label: `Accept ${keys || 'the suggestion'}`,
+          about: `for ${nameOf(q.id)}`,
+          data: { act: 'accept', q: q.id },
+        }),
+      next &&
+        Button({
+          label: 'Next open question',
+          about: `(${nameOf(next.id)})`,
+          data: { act: 'next' },
+        }),
     ],
   });
 }
@@ -450,14 +426,14 @@ const FILES_TEXT = {
     'Settled terms go to the glossary, and each decision that you approve becomes an ADR.',
   standalone: 'This grill writes no glossary and no ADR.',
 };
-function headHtml() {
-  const { topic, intent = '', doc, rules } = state;
-  const goals = isLocked()
-    ? []
-    : [doc && `The result goes to ${doc}.`, rules && FILES_TEXT[rules]];
-  return DocumentHead({
+export function headHtml(theme: Theme, next: Theme) {
+  if (!grillKey) return '';
+  const { topic, intent, doc } = state;
+  return PageHead({
     title: topic || 'Grill',
-    intentHtml: esc(joined([sentence(intent.trim()), ...goals], ' ')),
+    path: doc,
+    intentHtml: esc(intent),
+    tools: [...headTools(), ThemeToggle({ theme, next })],
   });
 }
 
@@ -467,85 +443,23 @@ export function docHtml() {
       title: 'The page connects to the grill…',
       text: 'This usually takes less than 1 second.',
     });
-  const current = currentRound();
-  const all = rounds().flatMap(([, questions]) => questions);
-  // First the settled questions and all the earlier rounds, then what this round asks.
-  const early = all.filter(
-    (q) => isLocked() || q.round < current || !isOpen(q),
-  );
-  const open = all.filter((q) => !early.includes(q));
-  return [
-    headHtml(),
-    decisionsHtml(early, open.length > 0),
-    state.note && Note({ html: md(state.note) }),
-    roundHtml(open),
-  ]
-    .filter(Boolean)
-    .join('');
-}
-
-function decisionsHtml(questions: QuestionData[], hasMore: boolean) {
-  if (!questions.length) return '';
-  const rows = questions.filter(isRow);
-  const isFolded = rows.length > 3 && hasMore && !screen.showsAllDecisions;
-  const shown = isFolded
-    ? questions.filter((q) => !isRow(q) || q === rows.at(-1))
-    : questions;
-  const label = `Read all ${rows.length} decisions`;
-  const all = isFolded
-    ? `<p>${TextLink({ label, data: { act: 'all' } })}</p>`
-    : '';
-  return `<div class="g-decisions" id="decisions">${shown.map(questionHtml).join('')}${all}</div>`;
-}
-
-function roundHtml(questions: QuestionData[]) {
-  if (!state.questions.length)
+  const q = questionOf(local.at);
+  if (!q)
     return Wait({
       title: 'The agent prepares the first questions.',
       text: 'It reads the codebase and the documents first. You can leave this page open. The questions appear here.',
     });
-  if (isLocked()) return '';
-  const quick = questions.filter(isQuickType);
-  const hard = questions.filter((q) => !isQuickType(q));
-  const checks = count(quick.length, 'quick check');
-  const summary = () => {
-    if (workingTime() !== null)
-      return 'You can continue to read and stage answers. Send is available when the agent is ready.';
-    if (!questions.length) return 'No open question in this round.';
-    if (!hard.length) return 'No difficult decision in this round';
-    return joined(
-      [count(hard.length, 'difficult decision'), quick.length > 0 && checks],
-      ' and ',
-    );
-  };
-  const low = skims().length;
-  const acceptAll = {
-    label: `Accept the ${low} low-stakes answers`,
-    data: { act: 'accept-skim' },
-  };
-  return [
-    SectionHead({
-      id: 'round',
-      title: `Round ${currentRound()}`,
-      detail: summary(),
-    }),
-    ...hard.map(questionHtml),
-    hard.length && quick.length
-      ? SectionHead({
-          id: 'checks',
-          title: checks,
-          detail:
-            'The agent proposes an answer. Accept it, or read the options.',
-        })
-      : '',
-    ...quick.map(questionHtml),
-    low > 1
-      ? `<div class="g-accept-all">${Button({ ...acceptAll, variant: 'soft' })}</div>`
-      : '',
-  ].join('');
+  const all = inOrder();
+  const label = `Question ${all.indexOf(q) + 1} of ${all.length}`;
+  const list = Button({
+    label,
+    about: '(all questions)',
+    data: { act: 'questions' },
+  });
+  return `<div class="g-switch">${list}</div>${questionHtml(q)}`;
 }
 
-// ---- the reading map, and the same list in the More panel ----
+// ---- the list of questions: a column, and a panel on a small screen ----
 const STATUS_TEXT = {
   open: 'Open',
   answered: 'Decided',
@@ -553,75 +467,53 @@ const STATUS_TEXT = {
   reopened: 'Reopened',
 };
 const MOVE_TEXT = { staged: 'Staged', sent: 'Sent' };
-const wordsOf = (q: QuestionData) =>
-  joined(
-    [
-      q.title,
-      q.body,
-      q.rec.why,
-      q.rec.text,
-      ...(q.options ?? []).map((o) => o.text),
-    ],
-    ' ',
-  ).split(/\s+/).length;
+const STATUS_KIND = {
+  open: undefined,
+  answered: 'decided',
+  deferred: 'deferred',
+  reopened: 'reopened',
+} as const;
 
-function mapRounds(): MapRound[] {
-  const all = rounds();
-  const early = all.slice(0, -1);
-  const item = (q: QuestionData): MapItem => {
-    const { mark } = moveOf(q);
+function listRounds(): ListRound[] {
+  const item = (q: QuestionData): ListItem => {
+    const { mark, answer = !mark && q.status === 'answered' && q.answer } =
+      moveOf(q);
+    const needsYou = q.level === 'careful' || q.level === 'yours';
     return {
-      label: nameOf(q.id),
-      href: `#${q.id}`,
+      id: q.id,
+      title: q.title,
       state: mark ? MOVE_TEXT[mark] : STATUS_TEXT[q.status],
-      kind: isQuickType(q) ? 'quick check' : 'difficult',
-      lines: Math.round(wordsOf(q) / WORDS_IN_LINE),
-      current: q.id === screen.inView,
-      decided: q.status === 'answered' && !mark,
-      pending: Boolean(mark),
+      kind: mark ?? STATUS_KIND[q.status],
+      detail: joined(
+        [
+          isUnanswered(q) && needsYou && LEVEL_TEXT[q.level!][0],
+          isUnanswered(q) && q.updated && 'Updated',
+          hasNewReply(q) && 'New reply',
+        ],
+        ', ',
+      ),
+      answer: answer && (keysOf(answer).join(' + ') || 'Text'),
+      current: q.id === local.at,
     };
   };
-  const roundOf = ([round, questions]: [number, QuestionData[]]): MapRound => ({
+  return rounds().map(([round, questions]) => ({
     label: `Round ${round}`,
     items: questions.map(item),
-  });
-  const last = all
-    .slice(-1)
-    .map((round) => ({ ...roundOf(round), current: !isLocked() }));
-
-  // Many settled questions become 1 entry.
-  const settled = early.flatMap(([, questions]) => questions);
-  const isGroup =
-    settled.length > 4 &&
-    settled.every((q) => q.status === 'answered' && isRow(q));
-  if (!isGroup) return [...early.map(roundOf), ...last];
-  const names = settled.map((q) => nameOf(q.id)).sort(byNumber);
-  const [from, to] = [early[0]![0], early.at(-1)![0]];
-  return [
-    {
-      label: from === to ? `Round ${from}` : `Rounds ${from} to ${to}`,
-      items: [
-        {
-          label: `${names[0]}–${names.at(-1)}`,
-          href: '#decisions',
-          state: 'Decided',
-          decided: true,
-        },
-      ],
-    },
-    ...last,
-  ];
+  }));
 }
-
-export function mapHtml() {
+function questionListHtml() {
+  const low = isLocked() ? 0 : skims().length;
+  const label = `Accept the ${low} low-stakes answers`;
+  const all = Button({ label, data: { act: 'accept-skim' } });
+  return (
+    QuestionList({ rounds: listRounds() }) +
+    (low > 1 ? `<div class="g-accept-all">${all}</div>` : '')
+  );
+}
+export function listHtml() {
   if (!state.questions.length) return '';
-  const toRead = state.questions.filter((q) => isOpen(q) && !moveOf(q).mark);
-  const words = toRead.reduce((sum, q) => sum + wordsOf(q), 0);
-  const isYourTurn = words > 0 && !isLocked() && workingTime() === null;
-  const left =
-    isYourTurn &&
-    `${count(Math.ceil(words / WORDS_IN_MINUTE), 'minute')} left to read`;
-  return ReadingMap({ rounds: mapRounds(), left });
+  const note = state.note ? Note({ html: md(state.note) }) : '';
+  return `${note}<nav aria-label="Questions">${questionListHtml()}</nav>`;
 }
 
 // ---- the action bar ----
@@ -658,40 +550,51 @@ function stagedSummary() {
 const isReadyToFinish = () =>
   isAllSettled() && !stagedCount() && !typedAnswers().length && canAct();
 
-function toolButtons() {
-  const tool = (label: string, act: string, more: object = {}) =>
-    Button({ label, data: { act }, ...more });
-  const disabled = !canAct() || !state.questions.length;
+const tool = (label: string, act: string, more: object = {}) =>
+  Button({ label, data: { act }, ...more });
+const isAgentBusy = () => !canAct() || !state.questions.length;
+
+function headTools() {
   const terms = state.terms?.length;
   const visualTool = () => {
-    if (showsVisual()) return tool('Back to questions', 'visual');
+    if (showsVisual())
+      return tool('Back to questions', 'visual', { icon: 'back' });
     if (drawnVisual())
       return tool(
         isNewVisual()
           ? 'Open the visual'
           : `Visual · v${state.visual?.version}`,
         'visual',
+        { icon: 'visual' },
       );
     if (isLocked()) return '';
     return isVisualizing()
       ? tool('Drawing', 'visual', { busy: true })
-      : tool('Visualize', 'visual', { disabled });
+      : tool('Visualize', 'visual', {
+          icon: 'visual',
+          disabled: isAgentBusy(),
+        });
   };
-  const finishTool = () => {
-    if (isLocked()) return '';
-    if (isFinishing()) return tool('Finishing', 'finish', { busy: true });
-    return tool('Finish grill', 'finish', {
-      disabled,
-      variant: isReadyToFinish() ? 'primary' : 'quiet',
+  const subagent =
+    !isLocked() &&
+    Checkbox({
+      id: 'use-subagent',
+      label: 'Use subagent',
+      help: 'A subagent draws the visual while the agent continues the grill. Set this to off for a faster visual at the end.',
+      checked: local.subagent,
     });
-  };
   return [
-    tool(terms ? `Terms · ${terms}` : 'Terms', 'terms'),
-    visualTool(),
-    tool('Settings', 'settings'),
-    finishTool(),
+    ToolGroup({ label: 'Visual', tools: [visualTool(), subagent] }),
+    tool('Terms', 'terms', { icon: 'book', count: terms }),
   ];
 }
+const finishTool = () =>
+  isFinishing()
+    ? tool('Finishing', 'finish', { busy: true })
+    : tool('Finish grill', 'finish', {
+        disabled: isAgentBusy(),
+        variant: isReadyToFinish() ? 'primary' : 'quiet',
+      });
 
 type Situation = { signal?: SignalKind; status?: string; detail: string };
 /** What the agent does, or what you must know before you send. The first one that applies. */
@@ -799,7 +702,6 @@ export function barHtml() {
         [joined(['Finished', at], ' at '), staged > 0 && `${items} not sent`],
         ' · ',
       ),
-      tools: toolButtons(),
     });
   }
   if (screen.confirmsFinish)
@@ -830,20 +732,15 @@ export function barHtml() {
       itemsStatus() ||
       (state.questions.length ? 'Nothing staged' : 'Nothing to send yet'),
     detail,
-    tools: toolButtons(),
-    primary: Button({
-      label,
-      variant: 'primary',
-      disabled: isOff,
-      data: { act: 'send' },
-    }),
-    narrowPrimary:
-      isReadyToFinish() &&
+    actions: [
+      finishTool(),
       Button({
-        label: 'Finish grill',
+        label,
         variant: 'primary',
-        data: { act: 'finish' },
+        disabled: isOff,
+        data: { act: 'send' },
       }),
+    ],
   });
 }
 
@@ -895,7 +792,7 @@ export function visualStripHtml() {
       action: TextLink(again),
     });
   if (visual.stale) {
-    const action = Button({ ...again, variant: 'soft' });
+    const action = Button(again);
     return VisualStrip({
       kind,
       detail: `${version} is older than your last decisions`,
@@ -927,43 +824,23 @@ export const visualTalkHtml = () =>
   );
 
 // ---- panels ----
-export function panelsHtml(theme: string) {
+export function panelsHtml() {
   const terms = (state.terms ?? []).map(({ term, def, avoid }) =>
     Term({ name: term, html: md(def), avoid: avoid?.join(', ') }),
   );
   const levels = Object.values(LEVEL_TEXT).map(([name, meaning]) =>
     Term({ name, html: esc(meaning) }),
   );
-  const questions = mapRounds()
-    .reverse()
-    .flatMap(({ items }) => items)
-    .map((item) => {
-      const kind = !item.decided && !isLocked() && item.kind;
-      return { ...item, state: joined([item.state, kind], ', ') };
-    });
-  const themeChoices = Choices({
-    name: 'theme',
-    legend: 'Theme',
-    options: [
-      ['system', 'System'],
-      ['light', 'Light'],
-      ['dark', 'Dark'],
-    ],
-    value: theme,
-  });
-  const subagent = Checkbox({
-    id: 'use-subagent',
-    label: 'Use a subagent for the visual',
-    help: 'The agent can continue the grill while the subagent draws. Set this to off for a faster visual at the end.',
-    checked: local.subagent,
-  });
   const noTerms =
     'No terms yet. The agent adds a word here when its meaning is clear.';
   return [
     Panel({
       id: 'terms',
       title: 'Terms',
-      children: [TermList({ terms, empty: noTerms })],
+      children: [
+        TermList({ terms, empty: noTerms }),
+        state.rules && `<p class="g-muted">${FILES_TEXT[state.rules]}</p>`,
+      ],
     }),
     Panel({
       id: 'levels',
@@ -971,17 +848,9 @@ export function panelsHtml(theme: string) {
       children: [TermList({ terms: levels })],
     }),
     Panel({
-      id: 'settings',
-      title: 'Settings',
-      children: [themeChoices, !isLocked() && subagent],
-    }),
-    Panel({
-      id: 'more',
-      title: 'More',
-      children: [
-        ...toolButtons(),
-        questions.length && QuestionList({ items: questions }),
-      ],
+      id: 'questions',
+      title: 'Questions',
+      children: [questionListHtml()],
     }),
   ].join('');
 }

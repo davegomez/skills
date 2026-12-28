@@ -170,8 +170,8 @@ of each other. Record what each depends on in `deps`, and put the facts you look
 **A question** has a `title`, a `body` that says what hangs on it, two to four lettered
 `options`, and a `rec` with a one-paragraph `why`. With no sensible options, use `options: []`
 and `rec.text`. Open each option with the choice itself in bold, as a short sentence
-(`**Each field syncs on its own.** The app compares…`): quick checks and settled questions show
-only that part. The page renders inline markdown only (bold, italics, code, links), so write
+(`**Each field syncs on its own.** The app compares…`): the page shows that part as the title of
+the option. The page renders inline markdown only (bold, italics, code, links), so write
 prose.
 
 **Multiple choice.** Set `multi: true` and recommend a set (`rec.options`) when the options can

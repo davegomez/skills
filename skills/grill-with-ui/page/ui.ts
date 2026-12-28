@@ -40,19 +40,25 @@ const because = (label: string, html: Text, name?: string) =>
 
 // ---- small parts ----
 const PATHS = {
-  check: 'M4 10.5l4 4 8-9.5',
-  pause: 'M7 4v12M13 4v12',
-  plus: 'M10 4v12M4 10h12',
-  minus: 'M4 10h12',
-  alert: 'M10 2.5l8 14.5H2zM10 7.5v4.5M10 13.7v1.6',
-  pencil: 'M3.5 16.5l1-4L14 3l3 3-9.5 9.5z',
+  check: 'M3.5 8.5l3 3 6-7',
+  alert: 'M8 2.5l6 11H2zM8 6.5v3.2M8 11.4v.4',
+  plus: 'M8 3.5v9M3.5 8h9',
+  minus: 'M3.5 8h9',
+  book: 'M8 4.2C6.6 3.2 4.6 2.9 2 3v9.4c2.6-.1 4.6.2 6 1.1 1.4-.9 3.4-1.2 6-1.1V3c-2.6-.1-4.6.2-6 1.2zM8 4.2v9.3',
+  visual: 'M2 2.5h4.5V7H2zM9.5 9H14v4.5H9.5zM6.5 4.8h5.2V9',
+  back: 'M6.5 3.5L2 8l4.5 4.5M2 8h12',
+  system: 'M2 3h12v8H2zM5.5 13.5h5M8 11v2.5',
+  light:
+    'M8 5.2a2.8 2.8 0 1 1 0 5.6 2.8 2.8 0 0 1 0-5.6zM8 1.5v1.2M8 13.3v1.2M1.5 8h1.2M13.3 8h1.2M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9',
+  dark: 'M13.4 9.6A5.8 5.8 0 0 1 6.4 2.6a5.8 5.8 0 1 0 7 7z',
 };
-export const Icon = (name: keyof typeof PATHS) =>
+/** A line icon. The text beside it says the same. */
+const Icon = (name: keyof typeof PATHS) =>
   h(
     'svg',
     {
       class: `g-icon g-icon-${name}`,
-      viewBox: '0 0 20 20',
+      viewBox: '0 0 16 16',
       'aria-hidden': 'true',
     },
     h('path', { d: PATHS[name] }),
@@ -70,7 +76,9 @@ export function Signal(kind: SignalKind = 'waiting') {
 type ButtonProps = {
   label: string;
   about?: Text; // for screen readers: what the button is about
-  variant?: 'primary' | 'soft' | 'quiet'; // primary: one in each view. soft: accept or add.
+  variant?: 'primary' | 'quiet'; // primary: 1 in each view
+  icon?: keyof typeof PATHS;
+  count?: number;
   busy?: boolean;
   disabled?: boolean;
   id?: string;
@@ -81,6 +89,8 @@ export const Button = ({
   label,
   about,
   variant = 'quiet',
+  icon,
+  count,
   busy,
   disabled,
   id,
@@ -98,8 +108,9 @@ export const Button = ({
       'aria-busy': busy ? 'true' : undefined,
       data,
     },
-    busy && Spin(),
+    busy ? Spin() : icon && Icon(icon),
     esc(label),
+    count && ` ${h('span', { class: 'g-count' }, String(count))}`,
     srOnly(about),
   );
 
@@ -126,23 +137,13 @@ export function TextLink({
 export const Busy = ({ label }: { label: string }) =>
   h('b', { class: 'g-row g-busy' }, Spin(), esc(label));
 
-type FlagProps = { label: string; tone?: 'info' | 'recommended' };
+type FlagProps = { label: string; tone?: 'agent' };
 export const Flag = ({ label, tone }: FlagProps) =>
-  h(
-    'span',
-    { class: cls('g-flag', tone === 'recommended' && 'g-flag-recommended') },
-    esc(label),
-  );
+  h('span', { class: cls('g-flag', tone && `g-flag-${tone}`) }, esc(label));
 
-export const Marker = ({ textHtml }: { textHtml: string }) =>
-  h('mark', { class: 'g-marker' }, textHtml);
-/** Marks the bold first sentence, or all the text when there is none. */
-function markLead(html: string) {
-  const lead = /^\s*(<strong>.*?<\/strong>)/s.exec(html);
-  return lead
-    ? Marker({ textHtml: lead[1]! }) + html.slice(lead[0].length)
-    : Marker({ textHtml: html });
-}
+/** The bold first words of an option are its title. */
+const titled = (html: string) =>
+  html.replace(/^\s*<strong>/, '<strong class="g-option-title">');
 
 const MARKS: Record<Mark, string> = {
   staged: 'Staged',
@@ -199,24 +200,30 @@ export const Field = ({
   );
 
 // ---- a question ----
-const VALUES: [Rating, string][] = [
+const VALUES = new Map<string, string>([
   ['good', 'Good'],
   ['mixed', 'Mixed'],
   ['poor', 'Poor'],
   ['na', 'Does not apply'],
-];
+]);
+const MAX_COLUMNS = 4; // with more axes, the ratings stay below the text of the option
 type RatingsProps = { axes?: Axis[]; ratings?: Record<string, Rating> | null };
+/** One cell for each axis. A cell keeps its column when the axis before it has no rating. */
 export function Ratings({ axes = [], ratings }: RatingsProps) {
-  // "Risk" becomes "risk" in the sentence, and "ROI" stays.
-  const inSentence = (name: string) =>
-    /^.[a-z]/.test(name) ? name[0]!.toLowerCase() + name.slice(1) : name;
-  const groups = VALUES.map(([value, label]) => {
-    const names = axes
-      .filter(({ key }) => ratings?.[key] === value)
-      .map(({ name }) => esc(inSentence(name)));
-    return names.length && `<strong>${label}:</strong> ${names.join(', ')}.`;
-  }).filter(Boolean);
-  return groups.length ? h('p', { class: 'g-ratings' }, groups.join(' ')) : '';
+  const cells = axes.map(({ key, name }, i) => {
+    const value = ratings?.[key];
+    const word = value && VALUES.get(value);
+    return (
+      word &&
+      h(
+        'li',
+        { style: `--column:${i + 1}`, data: { value } },
+        h('span', { class: 'g-rating-axis' }, `${esc(name)}: `),
+        h('span', { class: 'g-rating' }, word),
+      )
+    );
+  });
+  return cells.some(Boolean) ? h('ul', { class: 'g-ratings' }, ...cells) : '';
 }
 
 type OptionProps = RatingsProps & {
@@ -270,7 +277,6 @@ export function Option(props: OptionProps) {
       checked,
       disabled: locked,
     }),
-    h('b', { class: 'g-key', 'aria-hidden': 'true' }, esc(k)),
     h(
       'div',
       { class: 'g-option-text' },
@@ -285,11 +291,11 @@ export function Option(props: OptionProps) {
         'label',
         { for: id },
         h('span', { class: 'g-sr' }, `Option ${esc(k)}. `),
-        state === 'decided' ? markLead(textHtml) : textHtml,
+        titled(textHtml),
       ),
-      Ratings({ axes, ratings }),
-      because(whyLabel || `Why ${k}`, whyHtml, 'g-why'),
     ),
+    Ratings({ axes, ratings }),
+    because(whyLabel || `Why ${k}`, whyHtml, 'g-why'),
   );
 }
 
@@ -326,11 +332,7 @@ export function OwnAnswer(props: OwnAnswerProps) {
         'div',
         { class: 'g-option-text' },
         h('div', { class: 'g-option-head' }, h('b', {}, 'Your answer'), label),
-        h(
-          'p',
-          { class: 'g-own-text' },
-          state === 'decided' ? Marker({ textHtml: answerHtml }) : answerHtml,
-        ),
+        h('p', { class: 'g-own-text' }, answerHtml),
       ),
     );
   }
@@ -339,8 +341,7 @@ export function OwnAnswer(props: OwnAnswerProps) {
   const data = { draft: 'free', q };
   return h(
     'div',
-    { class: 'g-own' },
-    Icon('pencil'),
+    { class: 'g-prompt g-own' },
     Field({
       id,
       label: `${placeholder} to ${name}`,
@@ -351,13 +352,12 @@ export function OwnAnswer(props: OwnAnswerProps) {
     }),
     Button({
       label: 'Stage text',
-      variant: 'soft',
       about: `for ${name}`,
       data: { act: 'stage-text', q },
     }),
     h(
       'p',
-      { class: 'g-own-note', id: note },
+      { class: 'g-prompt-note', id: note },
       'This text is not staged. Send does not include it.',
     ),
   );
@@ -366,30 +366,38 @@ export function OwnAnswer(props: OwnAnswerProps) {
 type OptionSheetProps = {
   labelledBy: string;
   multi?: boolean;
+  axes?: Axis[]; // the column heads, when an option has ratings
   options: string[];
   whyLabel?: string;
   whyHtml?: Text;
   own?: Text;
 };
-export const OptionSheet = ({
+/** On a wide page the options are a table: 1 row for each option, 1 column for each axis. */
+export function OptionSheet({
   labelledBy,
   multi,
+  axes = [],
   options,
   whyLabel = 'Why',
   whyHtml,
   own,
-}: OptionSheetProps) =>
-  h(
+}: OptionSheetProps) {
+  const isTable = axes.length > 0 && axes.length <= MAX_COLUMNS;
+  const heads = axes.map(({ name }) => h('span', {}, esc(name)));
+  return h(
     'div',
     {
-      class: 'g-sheet',
+      class: cls('g-sheet', isTable && 'g-sheet-table'),
+      style: `--axes:${axes.length || 1}`,
       role: multi ? 'group' : 'radiogroup',
       'aria-labelledby': labelledBy,
     },
+    isTable && h('div', { class: 'g-axes', 'aria-hidden': 'true' }, ...heads), // each cell names its axis
     ...options,
     because(whyLabel, whyHtml, 'g-sheet-why'),
     own,
   );
+}
 
 type MetaProps = {
   levelName?: Text;
@@ -414,11 +422,12 @@ export function Meta({
       data,
     }) + (reason ? '. ' : '.');
   const parts = [
+    h('b', {}, esc(upper(q))),
     (level || reason) && h('span', {}, level, reason && `${esc(reason)}.`),
     deps && h('span', { class: 'g-muted' }, `After ${esc(deps)}`),
     ...tags.map((label) => Flag({ label })),
   ].filter(Boolean);
-  return parts.length ? h('div', { class: 'g-meta' }, ...parts) : '';
+  return h('div', { class: 'g-meta' }, ...parts);
 }
 
 type HeadProps = MetaProps & { id: string; titleHtml: string };
@@ -432,7 +441,7 @@ export const QuestionHead = ({
     'header',
     { class: 'g-question-head' },
     Meta({ q: id, ...meta }),
-    h('h3', { class: 'g-title', id: `${id}-title` }, titleHtml),
+    h('h2', { class: 'g-title', id: `${id}-title` }, titleHtml),
     bodyHtml && h('p', { class: 'g-lead' }, bodyHtml),
   );
 export const Question = ({ id, parts }: { id: string; parts: Text[] }) =>
@@ -441,54 +450,29 @@ export const Question = ({ id, parts }: { id: string; parts: Text[] }) =>
     { class: 'g-question', id, 'aria-labelledby': `${id}-title` },
     ...parts,
   );
-export const SelectHint = ({
-  q,
-  acceptLabel,
+/** The commands of the question. They stay in 1 place, so Accept and Next do not move. */
+export const QuestionFoot = ({
+  links,
+  actions,
 }: {
-  q: string;
-  acceptLabel?: Text;
+  links: Text[];
+  actions: Text[];
 }) =>
   h(
-    'div',
-    { class: 'g-hint' },
-    h('b', {}, 'Select 1 or more'),
-    acceptLabel &&
-      TextLink({
-        label: acceptLabel,
-        about: `for ${upper(q)}`,
-        data: { act: 'accept', q },
-      }),
+    'footer',
+    { class: 'g-foot' },
+    h('div', { class: 'g-row' }, ...links),
+    h('div', { class: 'g-row' }, ...actions),
   );
-export const Links = ({ links }: { links: Text[] }) =>
-  h('div', { class: 'g-links' }, ...links);
 
-type SuggestionProps = {
-  q: string;
-  textHtml: string;
-  whyHtml?: Text;
-  locked?: boolean;
-};
-export function Suggestion({ q, textHtml, whyHtml, locked }: SuggestionProps) {
-  const about = `the suggestion for ${upper(q)}`;
-  return h(
+type SuggestionProps = { textHtml: string; whyHtml?: Text };
+export const Suggestion = ({ textHtml, whyHtml }: SuggestionProps) =>
+  h(
     'div',
     { class: 'g-suggestion' },
-    h('b', {}, 'The agent suggests'),
-    h(
-      'div',
-      { class: 'g-between' },
-      h('p', { class: 'g-subtitle' }, textHtml),
-      !locked &&
-        Button({
-          label: 'Accept',
-          variant: 'soft',
-          about,
-          data: { act: 'accept', q },
-        }),
-    ),
+    h('p', {}, h('strong', {}, 'The agent suggests:'), ' ', textHtml),
     because('Why', whyHtml),
   );
-}
 
 /** A staged action that is not an answer: defer or reopen. */
 export const StagedAction = ({
@@ -502,109 +486,12 @@ export const StagedAction = ({
 }) =>
   h(
     'div',
-    { class: 'g-staged' },
+    { class: 'g-staged', 'data-state': state },
     h('b', {}, esc(label)),
     StateLabel({
       state,
       about: `"${label}" for ${upper(q)}`,
       data: { act: 'clear', q },
-    }),
-  );
-
-type QuickCheckProps = HeadProps & {
-  multi?: boolean;
-  lead?: Text;
-  answerHtml: string;
-  acceptLabel?: string;
-  state?: Mark | '';
-  whyHtml?: Text;
-  links?: Text[];
-};
-export function QuickCheck(props: QuickCheckProps) {
-  const {
-    id,
-    multi,
-    titleHtml,
-    lead,
-    answerHtml,
-    acceptLabel = 'Accept',
-    state,
-    whyHtml,
-    links,
-    ...meta
-  } = props;
-  const clear = { act: 'clear', q: id };
-  const accept = { act: 'accept', q: id };
-  const answer = state
-    ? h(
-        'div',
-        { class: 'g-staged' },
-        h(
-          'span',
-          { class: 'g-row' },
-          h('span', {
-            class: cls('g-choice g-choice-on', multi && 'g-choice-box'),
-            'aria-hidden': 'true',
-          }),
-          h('span', {}, answerHtml),
-        ),
-        StateLabel({ state, about: `the answer to ${upper(id)}`, data: clear }),
-      )
-    : h(
-        'div',
-        { class: 'g-between' },
-        h('p', {}, lead && `${esc(lead)} `, h('strong', {}, answerHtml)),
-        Button({
-          label: acceptLabel,
-          variant: 'soft',
-          about: `for ${upper(id)}`,
-          data: accept,
-        }),
-      );
-  return h(
-    'section',
-    { class: 'g-quick', id, 'aria-labelledby': `${id}-title` },
-    Meta({ q: id, ...meta }),
-    h('h3', { class: 'g-subtitle', id: `${id}-title` }, titleHtml),
-    answer,
-    because('Why', whyHtml),
-    links?.length && Links({ links }),
-  );
-}
-
-type DecisionProps = {
-  id: string;
-  titleHtml: string;
-  answerHtml?: string;
-  deferred?: boolean;
-  action?: Text;
-};
-export const Decision = ({
-  id,
-  titleHtml,
-  answerHtml = '',
-  deferred,
-  action,
-}: DecisionProps) =>
-  h(
-    'div',
-    { class: 'g-decision', id },
-    h(
-      'div',
-      {},
-      h('p', { class: 'g-muted', id: `${id}-title` }, titleHtml),
-      h(
-        'p',
-        {},
-        deferred
-          ? h('b', { class: 'g-row' }, Icon('pause'), 'Deferred')
-          : Marker({ textHtml: answerHtml }),
-      ),
-    ),
-    TextLink({
-      label: action || (deferred ? 'Answer' : 'Change'),
-      about: upper(id),
-      data: { act: 'open', q: id },
     }),
   );
 
@@ -622,9 +509,10 @@ export const Message = ({ who, time, state, html, data }: MessageProps) =>
     { class: 'g-message' },
     h(
       'p',
-      { class: cls('g-who', who === 'You' && !state && 'g-muted') },
+      { class: 'g-who' },
       state === 'sent' && Spin(),
-      h('span', {}, esc([who, time || state].filter(Boolean).join(' · '))),
+      h('b', {}, esc(who)),
+      h('span', {}, esc(` ${time || state || ''}`)),
       state === 'staged' &&
         TextLink({ label: 'Remove', about: 'this message', data }),
     ),
@@ -650,7 +538,7 @@ export function Composer({
   const button = about && `the message ${about}`;
   return h(
     'div',
-    { class: 'g-composer' },
+    { class: 'g-prompt g-composer' },
     Field({
       id,
       label: name,
@@ -661,110 +549,123 @@ export function Composer({
     }),
     Button({
       label: 'Add',
-      variant: 'soft',
       about: button,
       data: { act: 'add', q },
     }),
     h(
       'p',
-      { class: 'g-composer-note g-muted', id: note },
-      'Send includes this text, also if you do not select Add.',
+      { class: 'g-prompt-note g-muted', id: note },
+      'Send includes this text, with or without Add.',
     ),
   );
 }
 
 type DiscussionProps = {
+  id: string;
   title?: string;
+  before?: Text; // the pros and cons
   messages?: string[];
   empty?: string;
   older?: Text;
   composer?: Text;
 };
-export function Discussion(props: DiscussionProps) {
-  const {
-    title = 'Discussion of this question',
-    messages = [],
-    older,
-    composer,
-  } = props;
-  const {
-    empty = 'No messages. Ask anything about this question. The agent answers after the next Send.',
-  } = props;
-  return h(
+/** The messages scroll, and the field below them stays. */
+export function Discussion({
+  id,
+  title = 'Discussion',
+  before,
+  messages = [],
+  empty = 'Ask anything about this question. The agent answers after the next Send.',
+  older,
+  composer,
+}: DiscussionProps) {
+  const thread = h(
     'div',
-    { class: 'g-discussion' },
-    h('h4', { class: 'g-heading' }, esc(title)),
+    { class: 'g-thread' },
+    before,
+    h('h2', { class: 'g-heading', id: `${id}-discussion-title` }, esc(title)),
     older,
     messages.length
       ? h('ol', { class: 'g-messages' }, ...messages)
       : muted(empty),
-    composer,
   );
+  return thread + (composer || '');
 }
 
 type ProsConsRow = { k: string; prosHtml?: string[]; consHtml?: string[] };
 export function ProsCons({
-  rows,
-  title = 'Pros and cons',
+  id,
+  rows = [],
+  action,
 }: {
-  rows: ProsConsRow[];
-  title?: string;
+  id: string;
+  rows?: ProsConsRow[];
+  action?: Text;
 }) {
   const side = (name: string, icon: 'plus' | 'minus', items: string[] = []) =>
+    items.length > 0 &&
     h(
-      'div',
-      {},
-      h('b', {}, name),
-      h(
-        'ul',
-        {},
-        ...items.map((item) => h('li', {}, Icon(icon), h('span', {}, item))),
-      ),
+      'ul',
+      { 'aria-label': name },
+      ...items.map((item) => h('li', {}, Icon(icon), h('span', {}, item))),
     );
   return h(
     'div',
     { class: 'g-proscons' },
-    h('h4', { class: 'g-heading' }, esc(title)),
+    h(
+      'div',
+      { class: 'g-between' },
+      h(
+        'h2',
+        { class: 'g-heading', id: `${id}-proscons-title` },
+        'Pros and cons',
+      ),
+      action,
+    ),
     ...rows.map(({ k, prosHtml, consHtml }) =>
       h(
         'div',
         { class: 'g-proscons-row' },
-        h('b', { class: 'g-key' }, esc(k)),
-        side('Pros', 'plus', prosHtml),
-        side('Cons', 'minus', consHtml),
+        h('b', {}, esc(k)),
+        h(
+          'div',
+          {},
+          side(`Pros of ${k}`, 'plus', prosHtml),
+          side(`Cons of ${k}`, 'minus', consHtml),
+        ),
       ),
     ),
   );
 }
 
 // ---- page ----
-export const DocumentHead = ({
-  title,
-  intentHtml,
-}: {
+type PageHeadProps = {
   title: string;
+  path?: Text; // where the design doc goes
   intentHtml?: Text;
-}) =>
-  h(
-    'header',
-    { class: 'g-doc-head' },
-    h('h1', {}, esc(title)),
-    intentHtml && h('p', { class: 'g-muted' }, intentHtml),
-  );
-export const SectionHead = ({
-  id,
+  tools?: Text[];
+};
+export const PageHead = ({
   title,
-  detail,
-}: {
-  id?: string;
-  title: string;
-  detail?: Text;
-}) =>
+  path,
+  intentHtml,
+  tools = [],
+}: PageHeadProps) =>
   h(
     'header',
-    { class: 'g-section-head', id },
-    h('h2', { id: id && `${id}-title` }, esc(title)),
-    muted(detail),
+    { class: 'g-head' },
+    h(
+      'div',
+      {},
+      h(
+        'div',
+        { class: 'g-row g-head-title' },
+        h('h1', {}, esc(title)),
+        path && h('span', { class: 'g-path' }, esc(path)),
+      ),
+      intentHtml && h('p', {}, intentHtml),
+    ),
+    h('div', { class: 'g-row' }, ...tools),
   );
 export const Note = ({
   label = 'Note from the agent',
@@ -799,138 +700,84 @@ export const Wait = ({ title, text }: { title: string; text?: string }) =>
     'div',
     { class: 'g-wait', role: 'status' },
     Spin(),
-    h('div', {}, h('p', { class: 'g-subtitle' }, esc(title)), muted(text)),
+    h('div', {}, h('p', { class: 'g-heading' }, esc(title)), muted(text)),
   );
 
-export type MapItem = {
-  label: string;
-  href: string;
+export type ListItem = {
+  id: string;
+  title: string;
   state: string;
-  kind?: string;
-  lines?: number; // the length of the question, as lines of text
+  kind?: Mark | 'deferred' | 'reopened'; // the color of the row. An open question has none.
+  detail?: Text; // the level, and what is new
+  answer?: Text; // the letters of your answer
   current?: boolean;
-  decided?: boolean;
-  pending?: boolean; // staged or sent
 };
-export type MapRound = { label: string; current?: boolean; items: MapItem[] };
-export function ReadingMap({
-  rounds,
-  left,
-}: {
-  rounds: MapRound[];
-  left?: Text;
-}) {
-  const item = ({
-    label,
-    href,
-    state,
-    lines = 2,
-    current,
-    decided,
-    pending,
-  }: MapItem) => {
-    const bars = {
-      class: cls('g-map-lines', decided && 'g-map-decided'),
-      style: `--lines:${Math.max(1, Math.min(20, lines))}`,
-      'aria-hidden': 'true',
-    };
+export type ListRound = { label: string; items: ListItem[] };
+export function QuestionList({ rounds }: { rounds: ListRound[] }) {
+  const item = (props: ListItem) => {
+    const { id, title, state, kind, detail, answer, current } = props;
+    // The answer and the color say it, so the word is only for screen readers.
+    const isQuiet = kind === 'decided' && !detail;
     return h(
       'li',
       {},
       h(
         'a',
-        { href, 'aria-current': current ? 'true' : undefined },
-        h('span', {}, esc(label)),
-        h('span', bars),
+        {
+          href: `#${id}`,
+          'aria-current': current ? 'true' : undefined,
+          'data-state': kind,
+        },
+        h('span', { class: 'g-item-id' }, esc(upper(id))),
+        h('span', { class: 'g-item-title' }, esc(title)),
+        answer && h('span', { class: 'g-answer' }, esc(answer)),
         h(
           'span',
-          { class: cls('g-map-state', pending && 'g-map-pending') },
-          esc(state),
+          { class: isQuiet ? 'g-sr' : 'g-item-state' },
+          h('span', {}, esc(state)),
+          detail && h('b', {}, esc(detail)),
         ),
       ),
     );
   };
-  const round = ({ label, current, items }: MapRound) =>
-    h('h2', { class: cls(!current && 'g-muted') }, esc(label)) +
-    h('ol', {}, ...items.map(item));
-  return h(
-    'nav',
-    { class: 'g-map', 'aria-label': 'Reading map' },
-    ...rounds.map(round),
-    muted(left),
-  );
+  return rounds
+    .map(
+      ({ label, items }) =>
+        h('h2', { class: 'g-list-round' }, esc(label)) +
+        h('ol', { class: 'g-list' }, ...items.map(item)),
+    )
+    .join('');
 }
-/** The questions in the More panel, where the reading map has no space. */
-export const QuestionList = ({
-  items,
-}: {
-  items: Pick<MapItem, 'label' | 'href' | 'state'>[];
-}) =>
-  h('h3', { class: 'g-heading' }, 'Questions') +
-  h(
-    'ul',
-    { class: 'g-question-list' },
-    ...items.map(({ label, href, state }) =>
-      h(
-        'li',
-        {},
-        h(
-          'a',
-          { href },
-          h('b', {}, esc(label)),
-          h('span', { class: 'g-muted' }, esc(state)),
-        ),
-      ),
-    ),
-  );
 
 type ActionBarProps = {
   signal?: SignalKind;
   status: string;
   detail?: Text;
-  tools?: Text[];
-  primary?: Text;
-  narrowPrimary?: Text; // replaces primary on a small screen, which has space for More and 1 button
+  actions?: Text[];
 };
-export function ActionBar({
+export const ActionBar = ({
   signal,
   status,
   detail,
-  tools = [],
-  primary,
-  narrowPrimary,
-}: ActionBarProps) {
-  const primaries = narrowPrimary
-    ? h('span', { class: 'g-bar-wide' }, primary) +
-      h('span', { class: 'g-bar-narrow' }, narrowPrimary)
-    : primary && h('span', { class: 'g-bar-primary' }, primary);
-  const line = { class: cls('g-bar-detail', signal !== 'warn' && 'g-muted') };
-  return h(
+  actions = [],
+}: ActionBarProps) =>
+  h(
     'footer',
     { class: 'g-bar' },
     h(
       'div',
-      { class: 'g-bar-in' },
-      h(
-        'div',
-        { class: 'g-bar-status' },
-        h('p', { role: 'status' }, esc(status)),
-        detail && h('p', line, Signal(signal), h('span', {}, esc(detail))),
-      ),
-      h(
-        'div',
-        { class: 'g-bar-actions' },
-        h('span', { class: 'g-bar-tools' }, ...tools),
+      { class: 'g-bar-status' },
+      h('p', { role: 'status' }, esc(status)),
+      detail &&
         h(
-          'span',
-          { class: 'g-bar-more' },
-          Button({ label: 'More', data: { act: 'more' } }),
+          'p',
+          { class: cls('g-row', signal !== 'warn' && 'g-muted') },
+          Signal(signal),
+          h('span', {}, esc(detail)),
         ),
-        primaries,
-      ),
     ),
+    h('div', { class: 'g-bar-actions' }, ...actions),
   );
-}
 export const Confirm = ({
   title,
   detail,
@@ -943,17 +790,8 @@ export const Confirm = ({
   h(
     'footer',
     { class: 'g-bar', role: 'group', 'aria-label': title },
-    h(
-      'div',
-      { class: 'g-bar-in' },
-      h(
-        'div',
-        { class: 'g-bar-status' },
-        h('p', {}, esc(title)),
-        muted(detail),
-      ),
-      h('div', { class: 'g-bar-actions' }, ...actions),
-    ),
+    h('div', { class: 'g-bar-status' }, h('p', {}, esc(title)), muted(detail)),
+    h('div', { class: 'g-bar-actions' }, ...actions),
   );
 
 type PanelProps = {
@@ -998,26 +836,6 @@ export const TermList = ({
   empty?: Text;
 }) => (terms.length ? h('dl', { class: 'g-terms' }, ...terms) : muted(empty));
 
-type ChoicesProps = {
-  name: string;
-  legend: string;
-  options: [value: string, label: string][];
-  value?: string;
-};
-export const Choices = ({ name, legend, options, value }: ChoicesProps) =>
-  h(
-    'fieldset',
-    { class: 'g-choices' },
-    h('legend', {}, esc(legend)),
-    ...options.map(([v, label]) =>
-      h(
-        'label',
-        {},
-        h('input', { type: 'radio', name, value: v, checked: v === value }),
-        h('span', {}, esc(label)),
-      ),
-    ),
-  );
 type CheckboxProps = {
   id: string;
   label: string;
@@ -1028,7 +846,7 @@ export function Checkbox({ id, label, help, checked }: CheckboxProps) {
   const helpId = help && `${id}-help`;
   return h(
     'div',
-    { class: 'g-check' },
+    { class: 'g-check', title: help },
     h('input', {
       type: 'checkbox',
       class: 'g-choice',
@@ -1036,14 +854,33 @@ export function Checkbox({ id, label, help, checked }: CheckboxProps) {
       checked,
       'aria-describedby': helpId,
     }),
-    h(
-      'div',
-      {},
-      h('label', { for: id }, esc(label)),
-      help && h('p', { class: 'g-muted', id: helpId }, esc(help)),
-    ),
+    h('label', { for: id }, esc(label)),
+    help && h('span', { class: 'g-sr', id: helpId }, esc(help)),
   );
 }
+
+/** Tools for 1 purpose, joined in 1 control. */
+export function ToolGroup({ label, tools }: { label: string; tools: Text[] }) {
+  const attributes = { class: 'g-group', role: 'group', 'aria-label': label };
+  return tools.some(Boolean) ? h('div', attributes, ...tools) : '';
+}
+
+export type Theme = 'system' | 'light' | 'dark';
+/** One button for the 3 themes. It shows the theme that is on. */
+export const ThemeToggle = ({ theme, next }: { theme: Theme; next: Theme }) => {
+  const name = `Theme: ${theme}. Change to ${next}.`;
+  return h(
+    'button',
+    {
+      type: 'button',
+      class: 'g-button g-theme',
+      title: name,
+      'aria-label': name,
+      data: { act: 'theme' },
+    },
+    Icon(theme),
+  );
+};
 
 type VisualStripProps = {
   kind?: string;

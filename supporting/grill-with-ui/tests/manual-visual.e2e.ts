@@ -97,7 +97,8 @@ try {
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(url);
-  const bar = (act) => page.locator(`#bar [data-act="${act}"]:visible`);
+  const bar = (act) =>
+    page.locator(`:is(#head, #bar) [data-act="${act}"]:visible`);
   await page.locator('#q1-A').waitFor();
   await page
     .frameLocator('#visual-frame')
@@ -128,7 +129,7 @@ try {
     0,
     'the completed send clears without a visual redraw',
   );
-  assert.equal(await page.locator('#q1.g-decision mark').count(), 1);
+  assert.equal(await page.locator('#list a[href="#q1"] .g-answer').count(), 1);
   await page.locator('#q2-A').click();
   assert.equal(
     await bar('send').isEnabled(),

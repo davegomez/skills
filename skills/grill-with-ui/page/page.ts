@@ -12,6 +12,7 @@ import {
   hooks,
   isLocked,
   local,
+  markRead,
   pick,
   postJson,
   questionOf,
@@ -30,13 +31,18 @@ import {
   visualize,
   withToken,
 } from './store.ts';
+import type { Theme } from './ui.ts';
 import {
   bannerHtml,
   barHtml,
   docHtml,
-  mapHtml,
+  firstQuestion,
+  headHtml,
+  listHtml,
+  nextQuestion,
   panelsHtml,
   skims,
+  talkHtml,
   visualStripHtml,
   visualTalkHtml,
 } from './views.ts';
@@ -52,16 +58,22 @@ const hasOpenPanel = () => Boolean(document.querySelector('dialog[open]'));
 function render() {
   const active = document.activeElement as HTMLElement | null;
   const home = active?.closest(
-    'section[id], .g-decision[id], #bar, #visual-talk',
+    'section[id], #head, #list, #talk, #bar, #visual-talk',
   );
-  const wasInPage = active?.closest('dialog, #page, #visual, #bar');
+  const wasInPage = active?.closest('dialog, #head, #page, #visual, #bar');
   document.title = pageTitle();
   morph(element('banner'), bannerHtml());
+  morph(element('head'), headHtml(theme(), nextTheme()));
+  morph(element('list'), listHtml());
+  if (local.at !== last.question)
+    element('list')
+      .querySelector('[aria-current]')
+      ?.scrollIntoView({ block: 'nearest' });
   morph(element('doc'), docHtml());
+  renderTalk();
   renderVisual();
-  renderMap();
   morph(element('bar'), barHtml());
-  morph(element('panels'), panelsHtml(root.dataset.theme ?? 'system'));
+  morph(element('panels'), panelsHtml());
   if (wasInPage && home && !active?.isConnected)
     refocus(home.id, active?.dataset.act);
 }
@@ -72,16 +84,19 @@ function pageTitle() {
   return `grill · ${[state.topic, intent].filter(Boolean).join(' — ')}`;
 }
 
-function renderMap() {
-  // You read the last question whose top is in the upper part of the window. Rows do not count.
-  const tops = state.questions
-    .map(({ id }) => find(id))
-    .filter((el) => el?.matches('section'))
-    .map((el) => ({ id: el!.id, top: el!.getBoundingClientRect().top }))
-    .sort((a, b) => a.top - b.top);
-  screen.inView =
-    (tops.findLast(({ top }) => top < innerHeight * 0.4) ?? tops[0])?.id ?? '';
-  morph(element('map'), mapHtml());
+let last = { question: '', message: '' };
+/** A new last message comes into view. A new question starts at the top. */
+function renderTalk() {
+  const talk = element('talk');
+  morph(talk, talkHtml());
+  markRead();
+  const message = [...talk.querySelectorAll('.g-message')].at(-1);
+  const next = { question: local.at, message: message?.textContent ?? '' };
+  const isNew = next.message && next.message !== last.message;
+  const thread = talk.querySelector('.g-thread');
+  if (thread && next.question !== last.question) thread.scrollTop = 0;
+  else if (thread && isNew) thread.scrollTop = thread.scrollHeight;
+  last = next;
 }
 
 function renderVisual() {
@@ -118,36 +133,50 @@ function focusOn(target: HTMLElement) {
 /** The control that you used is gone. Go to the one that undoes it, else to the title. */
 function refocus(homeId: string, act = '') {
   const after: Record<string, string> = {
-    clear: '[data-act="accept"], input:not(:disabled), textarea',
+    accept: '[data-act="next"]',
+    clear: 'input:not(:disabled), textarea',
     finish: '[data-act="finish-yes"]',
     remove: '[data-draft="thread"]',
   };
   const home = find(homeId);
   const choices = [
-    after[act] ?? '[data-act="clear"]',
+    after[act],
+    '[data-act="clear"]',
     '[id$="-title"]',
+    '[aria-current]',
     'button:not(:disabled)',
   ];
   const next = choices
-    .map((selector) => home?.querySelector<HTMLElement>(selector))
+    .map((selector) => selector && home?.querySelector<HTMLElement>(selector))
     .find(Boolean);
   if (next) focusOn(next);
 }
-function goTo(id: string, focusId?: string) {
-  if (showsVisual()) {
-    local.view = 'questions';
-    commit();
-  }
-  const place = find(id);
-  if (!place) return;
-  const field = focusId ? find(focusId) : null;
-  focusOn(field ?? find(`${id}-title`) ?? place);
-  (field ?? place).scrollIntoView({ block: field ? 'center' : 'start' });
-}
-function openQuestion(id: string, focusId?: string) {
-  local.opened[id] = true;
+/** Shows a question. The page can scroll in the window, in the work area, or in the question. */
+function goTo(id: string) {
+  local.at = id;
+  local.view = 'questions';
   commit();
-  goTo(id, focusId);
+  const doc = element('doc');
+  for (const area of [doc, element('work')]) area.scrollTop = 0;
+  if (doc.getBoundingClientRect().top < 0) doc.scrollIntoView();
+  const title = find(`${id}-title`);
+  if (title) focusOn(title);
+}
+
+// ---- the theme ----
+const theme = () => (root.dataset.theme ?? 'system') as Theme;
+/** From system, the first click goes to the theme that you do not see, so it always does something. */
+function nextTheme(): Theme {
+  const isDark = matchMedia('(prefers-color-scheme: dark)').matches;
+  const order: Theme[] = isDark
+    ? ['system', 'light', 'dark']
+    : ['system', 'dark', 'light'];
+  return order[(order.indexOf(theme()) + 1) % order.length]!;
+}
+function changeTheme() {
+  root.dataset.theme = nextTheme();
+  render();
+  postJson('/theme', { theme: theme() }).catch(() => {}); // the page has the theme already
 }
 
 // ---- actions: data-act on a control names one of these ----
@@ -161,9 +190,9 @@ const actions: Record<
 > = {
   send,
   draw: visualize,
-  more: showPanel('more'),
+  questions: showPanel('questions'),
   terms: showPanel('terms'),
-  settings: showPanel('settings'),
+  theme: changeTheme,
   levels: showPanel('levels'),
   close: (_, control) => control.closest('dialog')?.close(),
   finish() {
@@ -199,25 +228,15 @@ const actions: Record<
   defer: ({ q }) => stageDefer(q),
   reopen: ({ q }) => stageReopen(q),
   explore: ({ q }) => explore(q),
-  open: ({ q }) => openQuestion(q),
-  ask: ({ q }) => openQuestion(q, `${q}-thread`),
-  write: ({ q }) => openQuestion(q, `${q}-own`),
-  fold({ q }) {
-    delete local.opened[q];
-    commit();
-    goTo(q);
+  next() {
+    const next = nextQuestion();
+    if (next) goTo(next.id);
   },
   older({ q }) {
     screen.allMessages.add(q);
     render();
   },
-  all: () => showAllDecisions('decisions'),
 };
-function showAllDecisions(id: string) {
-  screen.showsAllDecisions = true;
-  render();
-  goTo(id);
-}
 
 document.addEventListener('click', (event) => {
   const target = event.target as HTMLElement;
@@ -225,12 +244,10 @@ document.addEventListener('click', (event) => {
   const control = target.closest<HTMLElement>('[data-act]');
   const link = target.closest<HTMLAnchorElement>('a[href^="#"]');
   if (panel && target === panel) return panel.close(); // the area around the panel
-  if (panel?.id === 'more' && (control || link)) panel.close();
+  if (panel?.id === 'questions' && (control || link)) panel.close();
   if (link) {
     event.preventDefault();
-    const id = link.hash.slice(1);
-    if (find(id) || !questionOf(id)) goTo(id);
-    else showAllDecisions(id);
+    goTo(link.hash.slice(1));
   } else if (control) {
     actions[control.dataset.act!]?.(
       control.dataset as DOMStringMap & { q: string },
@@ -245,10 +262,6 @@ document.addEventListener('change', (event) => {
   if (input.id === 'use-subagent') {
     local.subagent = input.checked;
     commit();
-  } else if (input.name === 'theme') {
-    root.dataset.theme = input.value;
-    render();
-    postJson('/theme', { theme: input.value }).catch(() => {}); // the page has the theme already
   } else if (question && input.closest('.g-option'))
     pick(question, input.value);
 });
@@ -273,39 +286,26 @@ document.addEventListener('keydown', (event) => {
   if (!(draft && stageDraft(q, draft))) send();
 });
 
-let isScrollQueued = false;
-addEventListener(
-  'scroll',
-  () => {
-    if (isScrollQueued) return;
-    isScrollQueued = true;
-    requestAnimationFrame(() => {
-      isScrollQueued = false;
-      renderMap();
-    });
-  },
-  { passive: true },
-);
-
 // ---- polling ----
 let shown = { grill: '', round: 0 };
+/** Selects the first question, and goes to a new round unless you are busy. */
 function followNewRound() {
   const round = currentRound();
-  const isSame = shown.grill === grillKey;
-  const isNew = isSame && round > shown.round;
-  shown = {
-    grill: grillKey,
-    round: isSame ? Math.max(round, shown.round) : round,
-  };
+  const isNew = shown.grill === grillKey && round > shown.round;
+  shown = { grill: grillKey, round };
   const active = document.activeElement;
   const isWriting =
     active instanceof HTMLTextAreaElement && active.value !== '';
-  if (isNew && !showsVisual() && !hasOpenPanel() && !isWriting) goTo('round');
+  const isFree = !showsVisual() && !hasOpenPanel() && !isWriting;
+  const first = firstQuestion();
+  if (!first) return;
+  if (isNew && isFree) goTo(first.id);
+  else if (!questionOf(local.at)) local.at = first.id;
 }
 async function poll() {
   await refresh();
-  render();
   followNewRound();
+  render();
   setTimeout(poll, POLL_MS);
 }
 hooks.render = render;

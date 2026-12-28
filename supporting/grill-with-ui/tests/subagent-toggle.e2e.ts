@@ -111,18 +111,9 @@ try {
       });
     });
     port = new URL(ready.url).port;
-    const bar = (act) => `#bar [data-act="${act}"]:visible`;
-    const openSettings = async () => {
-      await page.locator('#q1').waitFor();
-      await page.locator(bar('settings')).click();
-    };
-    const setSubagent = async (on) => {
-      await page.locator(bar('settings')).click();
-      await page.locator('#use-subagent').setChecked(on);
-      await page.keyboard.press('Escape');
-    };
+    const bar = (act) => `:is(#head, #bar) [data-act="${act}"]:visible`;
     await page.goto(ready.url);
-    await openSettings();
+    await page.locator('#q1').waitFor();
     assert.equal(
       await page.locator('#use-subagent').isChecked(),
       true,
@@ -130,13 +121,12 @@ try {
     );
     await page.locator('#use-subagent').setChecked(subagent);
     await page.reload();
-    await openSettings();
+    await page.locator('#q1').waitFor();
     assert.equal(
       await page.locator('#use-subagent').isChecked(),
       subagent,
       'preference survives reload',
     );
-    await page.keyboard.press('Escape');
     const sends = () =>
       readFileSync(join(session, 'events.jsonl'), 'utf8')
         .trim()
@@ -170,7 +160,7 @@ try {
       });
       await page.waitForFunction(
         () =>
-          document.querySelector('#bar').textContent.includes('Drawing') ||
+          document.querySelector('#head').textContent.includes('Drawing') ||
           document
             .querySelector('#visual-strip')
             .textContent.includes('Drawing version'),
@@ -226,12 +216,12 @@ try {
       ]),
     );
     // Read the flag at Send time, not when individual feedback messages are staged.
-    await setSubagent(!subagent);
+    await page.locator('#use-subagent').setChecked(!subagent);
     for (const text of ['Use a narrower list', 'Keep the title visible']) {
       await page.locator('#__visual-thread').fill(text);
       await page.locator('#visual-talk [data-act="add"]').click();
     }
-    await setSubagent(subagent);
+    await page.locator('#use-subagent').setChecked(subagent);
     await draw(
       await send(
         bar('send'),

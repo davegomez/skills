@@ -8,14 +8,18 @@
   </head>
   <body class="g-app">
     <div id="banner"></div>
+    <div id="head"></div>
     <div id="page" class="g-page">
-      <div id="map"></div>
-      <main id="doc" class="g-doc"></main>
+      <div id="list" class="g-side"></div>
+      <div id="work" class="g-work">
+        <main id="doc" class="g-doc"></main>
+        <aside id="talk" class="g-talk" aria-label="Discussion"></aside>
+      </div>
     </div>
     <main id="visual" class="g-visual" aria-label="Visual" hidden>
       <div id="visual-strip"></div>
       <iframe id="visual-frame" title="Visual" sandbox="allow-scripts"></iframe>
-      <aside id="visual-talk"></aside>
+      <aside id="visual-talk" class="g-talk" aria-label="Feedback"></aside>
     </main>
     <div id="bar" class="g-dock"></div>
     <div id="panels"></div>

@@ -73,12 +73,10 @@ function inspect() {
       const r = (x + 0.05) / (y + 0.05);
       lowest = Math.min(lowest, r);
       if (r < 4.5) say(el, `contrast ${r.toFixed(2)}`);
-      if (Number.parseFloat(s.fontSize) < 15) say(el, 'text below 15 px');
+      if (Number.parseFloat(s.fontSize) < 12) say(el, 'text below 12 px');
     }
     if (el.matches('button, a, input, textarea')) {
-      const target = el.matches('.g-choices input')
-        ? el.nextElementSibling.getBoundingClientRect()
-        : box;
+      const target = box;
       if (target.height < 24 || target.width < 24)
         say(
           el,
@@ -127,7 +125,9 @@ try {
             .map((f) => f.family.replaceAll('"', '')),
         );
         assert.ok(
-          loaded.includes('Inter') && loaded.includes('IBM Plex Mono'),
+          ['Inter', 'Newsreader', 'JetBrains Mono'].every((f) =>
+            loaded.includes(f),
+          ),
           'the bundled fonts load',
         );
         const result = await page.evaluate(inspect);
@@ -185,18 +185,100 @@ try {
   assert.equal(await stage.isVisible(), false);
   await page.locator('#q4-own').fill('Another rule');
   assert.equal(await stage.isVisible(), true);
-  // The bar and the map change with the width.
+  // The list and the discussion change with the width.
   const seen = async (width) => {
     await page.setViewportSize({ width, height: 900 });
+    const box = (x) => page.locator(x).boundingBox();
+    const [doc, talk] = [await box('.g-doc'), await box('.g-talk')];
     return [
-      await page.locator('.g-map').isVisible(),
-      await page.locator('.g-bar-tools').isVisible(),
-      await page.locator('.g-bar-more').isVisible(),
+      await page.locator('.g-side nav').isVisible(),
+      await page.locator('.g-switch').isVisible(),
+      talk.x >= doc.x + doc.width ? 'beside' : 'below',
+      await page.locator('.g-axes').isVisible(),
     ];
   };
-  assert.deepEqual(await seen(1440), [true, true, false]);
-  assert.deepEqual(await seen(1024), [false, false, true]);
-  assert.deepEqual(await seen(390), [false, false, true]);
+  assert.deepEqual(await seen(1440), [true, false, 'beside', true]);
+  assert.deepEqual(await seen(1024), [true, false, 'below', true]);
+  assert.deepEqual(await seen(390), [false, true, 'below', false]);
+  // The heads are above their values, and all of the row selects the option.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const columns = (selector) =>
+    page
+      .locator(selector)
+      .evaluateAll((e) =>
+        e.map((x) => Math.round(x.getBoundingClientRect().x)),
+      );
+  assert.deepEqual(
+    await columns('#q4 .g-axes span'),
+    await columns('#q4 .g-option:nth-of-type(2) .g-ratings li'),
+  );
+  // Each point of a card selects its option. Only a link and Clear do something different.
+  const dead = await page.evaluate(() =>
+    [...document.querySelectorAll('#q4 .g-option')].flatMap((card) => {
+      const { left, top, right, bottom } = card.getBoundingClientRect();
+      const { id } = card.querySelector('input');
+      const points = [];
+      for (let x = left + 3; x < right - 2; x += 9)
+        for (let y = top + 3; y < bottom - 2; y += 6)
+          points.push(document.elementFromPoint(x, y));
+      return points
+        .filter(
+          (hit) =>
+            hit.id !== id &&
+            hit.closest('label')?.htmlFor !== id &&
+            !hit.closest('a, button'),
+        )
+        .map((hit) => `${id}: ${hit.className || hit.tagName}`);
+    }),
+  );
+  assert.deepEqual([...new Set(dead)], []);
+  const why = await page.locator('#q4 .g-why').boundingBox();
+  await page.mouse.click(why.x + 40, why.y + why.height / 2);
+  assert.equal(await page.locator('#q4-B').isChecked(), true);
+  // Each state has its own color in the list. Only an open question is plain.
+  for (const theme of ['light', 'dark']) {
+    const colors = await page.evaluate((name) => {
+      document.documentElement.dataset.theme = name;
+      return [
+        ...document.querySelectorAll<HTMLElement>(
+          '.g-list a:not([aria-current])',
+        ),
+      ].map((row) => [
+        row.dataset.state ?? 'open',
+        getComputedStyle(row).backgroundColor,
+      ]);
+    }, theme);
+    const byState = new Map(colors as [string, string][]);
+    assert.deepEqual([...byState.keys()].sort(), [
+      'decided',
+      'deferred',
+      'open',
+      'reopened',
+      'sent',
+      'staged',
+    ]);
+    assert.equal(new Set(byState.values()).size, 6, `6 colors, ${theme}`);
+    assert.equal(byState.get('open'), 'rgba(0, 0, 0, 0)');
+  }
+  // In each row the state is smaller and lighter than the question, and the current question is not bold.
+  const rows = await page.locator('.g-list a').evaluateAll((all) =>
+    all.map((row) => {
+      const [title, state] = ['.g-item-title', '.g-item-state'].map((x) => {
+        const part = row.querySelector(x);
+        return part && getComputedStyle(part);
+      });
+      return {
+        weight: title.fontWeight,
+        isQuiet:
+          !state ||
+          (Number.parseFloat(state.fontSize) <
+            Number.parseFloat(title.fontSize) &&
+            state.color !== title.color),
+      };
+    }),
+  );
+  assert.deepEqual([...new Set(rows.map((row) => row.weight))], ['400']);
+  assert.ok(rows.every((row) => row.isQuiet));
   // Larger text (WCAG 1.4.4) at a small width, reduced motion, and the theme setting against the system theme.
   await page.addStyleTag({ content: ':root { font-size: 200%; }' });
   await page.setViewportSize({ width: 768, height: 900 });
@@ -218,7 +300,7 @@ try {
   await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
   assert.equal(
     await page.evaluate(() => getComputedStyle(document.body).backgroundColor),
-    'rgb(11, 21, 27)',
+    'rgb(21, 23, 27)',
   );
   console.log(
     'design system e2e: passed (' +
