@@ -114,9 +114,10 @@ listens.
 
 Each question has an **importance level** (Decide carefully, Your call, Check, or Skim) and a
 short reason. Select the level to read what the levels mean. The list names the first two, and
-one button accepts all the low-stakes answers together. The options are a table: a row for each
-option, and a column for each axis (user experience, technical correctness, risk, and cost). Each
-rating is a word with a full, half, or empty circle. The agent sets its own axes at the start when
+one button accepts all the low-stakes answers together. At the bottom of each
+option, small labels name the axes (user experience, technical correctness, risk, and cost). The
+circle beside each one is full for good, half for mixed, and empty for poor. A short line means that
+the axis does not apply. The agent sets its own axes at the start when
 those do not fit the topic. A Your call question is taste, so it shows **My lean** and no ratings.
 
 **Visualize** asks the agent for one picture of the design so far: an interactive HTML

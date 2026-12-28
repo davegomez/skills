@@ -186,7 +186,6 @@ function question(
       ui.OptionSheet({
         labelledBy: `${id}-title`,
         multi: q.multi,
-        axes: q.options.some((o) => o.ratings) ? AXES : [],
         options,
         own: ui.OwnAnswer({ q: id, locked, ...own }),
         ...(q.multi
@@ -475,10 +474,9 @@ export function stateCells(): [name: string, html: string][] {
       }),
     ],
     [
-      'More than 4 axes: the ratings stay below the option',
+      'Many axes: the ratings go to a new line',
       ui.OptionSheet({
         labelledBy: 'q9-title',
-        axes: MANY_AXES,
         options: ['A', 'B'].map((k) =>
           ui.Option({
             q: 'many',

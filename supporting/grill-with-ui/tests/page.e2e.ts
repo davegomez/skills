@@ -1229,7 +1229,7 @@ try {
     )) && !(await has(section('q12').locator('.g-meta'), 'call..')),
   );
   check(
-    'ratings: each axis is a column, and each value is a word',
+    'ratings: each axis has its name and its value',
     same(
       await section('q12')
         .locator('.g-ratings li')
@@ -1240,14 +1240,7 @@ try {
         'Risk: Poor',
         'Cost: Does not apply',
       ],
-    ) &&
-      (await page.evaluate(() => {
-        const left = (e) => Math.round(e.getBoundingClientRect().left);
-        const [heads, values] = ['.g-axes span', '.g-ratings li'].map((x) =>
-          [...document.querySelectorAll(`#q12 ${x}`)].map(left),
-        );
-        return heads.length === 4 && heads.join() === values.join();
-      })),
+    ),
   );
   check(
     'a difficult question has no Accept: you select the option',
@@ -1330,9 +1323,8 @@ try {
   await setState(
     s,
     () =>
-      document.querySelector('#q12 .g-axes')?.textContent === 'ReachPrice' &&
       document.querySelector('#q12 .g-ratings').textContent ===
-        'Reach: GoodPrice: Poor',
+      'Reach: GoodPrice: Poor',
   );
   check('custom axes', true);
   await bar('send').click();

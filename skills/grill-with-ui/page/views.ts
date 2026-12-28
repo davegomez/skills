@@ -320,7 +320,6 @@ function questionHtml(q: QuestionData) {
       : '';
   };
   const axes = state.axes ?? DEFAULT_AXES;
-  const hasRatings = !isYours && options.some((o) => o.ratings);
   const rows = options.map(({ k, text, ratings }) => {
     const isRec = recKeys.includes(k);
     const checked = keysOf(shown).includes(k);
@@ -380,7 +379,6 @@ function questionHtml(q: QuestionData) {
         OptionSheet({
           labelledBy: `${id}-title`,
           multi: multi || !rows.length,
-          axes: hasRatings ? axes : [],
           options: rows,
           own: own + field,
           whyLabel: joined(['Why', recNames], ' '),

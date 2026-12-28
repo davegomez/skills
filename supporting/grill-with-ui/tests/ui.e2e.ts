@@ -194,24 +194,28 @@ try {
       await page.locator('.g-side nav').isVisible(),
       await page.locator('.g-switch').isVisible(),
       talk.x >= doc.x + doc.width ? 'beside' : 'below',
-      await page.locator('.g-axes').isVisible(),
     ];
   };
-  assert.deepEqual(await seen(1440), [true, false, 'beside', true]);
-  assert.deepEqual(await seen(1024), [true, false, 'below', true]);
-  assert.deepEqual(await seen(390), [false, true, 'below', false]);
-  // The heads are above their values, and all of the row selects the option.
+  assert.deepEqual(await seen(1440), [true, false, 'beside']);
+  assert.deepEqual(await seen(1024), [true, false, 'below']);
+  assert.deepEqual(await seen(390), [false, true, 'below']);
+  // The ratings are 1 line of small labels at the bottom of each option.
   await page.setViewportSize({ width: 1440, height: 900 });
-  const columns = (selector) =>
-    page
-      .locator(selector)
-      .evaluateAll((e) =>
-        e.map((x) => Math.round(x.getBoundingClientRect().x)),
-      );
-  assert.deepEqual(
-    await columns('#q4 .g-axes span'),
-    await columns('#q4 .g-option:nth-of-type(2) .g-ratings li'),
-  );
+  const ratings = await page
+    .locator('#q4 .g-option:has(.g-ratings)')
+    .evaluateAll((cards) =>
+      cards.map((card) => {
+        const list = card.querySelector('.g-ratings')!;
+        const tops = [...list.children].map(
+          (li) => li.getBoundingClientRect().top,
+        );
+        const isLast = list === card.lastElementChild;
+        return { lines: new Set(tops).size, isLast };
+      }),
+    );
+  assert.ok(ratings.length > 1);
+  for (const line of ratings)
+    assert.deepEqual(line, { lines: 1, isLast: true });
   // Each point of a card selects its option. Only a link and Clear do something different.
   const dead = await page.evaluate(() =>
     [...document.querySelectorAll('#q4 .g-option')].flatMap((card) => {

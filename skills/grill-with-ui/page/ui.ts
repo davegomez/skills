@@ -207,24 +207,23 @@ const VALUES = new Map<string, string>([
   ['poor', 'Poor'],
   ['na', 'Does not apply'],
 ]);
-const MAX_COLUMNS = 4; // with more axes, the ratings stay below the text of the option
 type RatingsProps = { axes?: Axis[]; ratings?: Record<string, Rating> | null };
-/** One cell for each axis. A cell keeps its column when the axis before it has no rating. */
+/** The circle beside the name shows the rating. The word is for screen readers. */
 export function Ratings({ axes = [], ratings }: RatingsProps) {
-  const cells = axes.map(({ key, name }, i) => {
+  const labels = axes.map(({ key, name }) => {
     const value = ratings?.[key];
     const word = value && VALUES.get(value);
     return (
       word &&
       h(
         'li',
-        { style: `--column:${i + 1}`, data: { value } },
-        h('span', { class: 'g-rating-axis' }, `${esc(name)}: `),
-        h('span', { class: 'g-rating' }, word),
+        { data: { value } },
+        esc(name),
+        h('span', { class: 'g-sr' }, `: ${word}`),
       )
     );
   });
-  return cells.some(Boolean) ? h('ul', { class: 'g-ratings' }, ...cells) : '';
+  return labels.some(Boolean) ? h('ul', { class: 'g-ratings' }, ...labels) : '';
 }
 
 type OptionProps = RatingsProps & {
@@ -295,8 +294,8 @@ export function Option(props: OptionProps) {
         titled(textHtml),
       ),
     ),
-    Ratings({ axes, ratings }),
     because(whyLabel || `Why ${k}`, whyHtml, 'g-why'),
+    Ratings({ axes, ratings }),
   );
 }
 
@@ -367,33 +366,26 @@ export function OwnAnswer(props: OwnAnswerProps) {
 type OptionSheetProps = {
   labelledBy: string;
   multi?: boolean;
-  axes?: Axis[]; // the column heads, when an option has ratings
   options: string[];
   whyLabel?: string;
   whyHtml?: Text;
   own?: Text;
 };
-/** On a wide page the options are a table: 1 row for each option, 1 column for each axis. */
 export function OptionSheet({
   labelledBy,
   multi,
-  axes = [],
   options,
   whyLabel = 'Why',
   whyHtml,
   own,
 }: OptionSheetProps) {
-  const isTable = axes.length > 0 && axes.length <= MAX_COLUMNS;
-  const heads = axes.map(({ name }) => h('span', {}, esc(name)));
   return h(
     'div',
     {
-      class: cls('g-sheet', isTable && 'g-sheet-table'),
-      style: `--axes:${axes.length || 1}`,
+      class: 'g-sheet',
       role: multi ? 'group' : 'radiogroup',
       'aria-labelledby': labelledBy,
     },
-    isTable && h('div', { class: 'g-axes', 'aria-hidden': 'true' }, ...heads), // each cell names its axis
     ...options,
     because(whyLabel, whyHtml, 'g-sheet-why'),
     own,

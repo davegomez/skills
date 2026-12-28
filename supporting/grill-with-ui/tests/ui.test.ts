@@ -45,7 +45,6 @@ test('plain values are escaped, in text and in attributes', () => {
     ui.PageHead({ title: XSS, path: XSS }),
     ui.OptionSheet({
       labelledBy: XSS,
-      axes: [{ key: 'a', name: XSS }],
       options: [],
     }),
     ui.QuestionList({
@@ -140,7 +139,7 @@ test('Option: the bold first words are its title, and other bold text stays in t
   );
 });
 
-test('Ratings: 1 cell for each axis in its own column, unrated and unknown values left out', () => {
+test('Ratings: 1 label for each axis, with the word for a screen reader, unrated and unknown values left out', () => {
   const axes = [
     { key: 'ux', name: 'User experience' },
     { key: 'x', name: 'Extra' },
@@ -152,8 +151,8 @@ test('Ratings: 1 cell for each axis in its own column, unrated and unknown value
       ratings: { ux: 'poor', risk: 'good', x: 'toString' as never },
     }),
     '<ul class="g-ratings">' +
-      '<li style="--column:1" data-value="poor"><span class="g-rating-axis">User experience: </span><span class="g-rating">Poor</span></li>' +
-      '<li style="--column:3" data-value="good"><span class="g-rating-axis">Risk: </span><span class="g-rating">Good</span></li>' +
+      '<li data-value="poor">User experience<span class="g-sr">: Poor</span></li>' +
+      '<li data-value="good">Risk<span class="g-sr">: Good</span></li>' +
       '</ul>',
   );
   assert.match(ui.Ratings({ axes, ratings: { ux: 'na' } }), /Does not apply/);
@@ -161,17 +160,16 @@ test('Ratings: 1 cell for each axis in its own column, unrated and unknown value
   assert.equal(ui.Ratings({ axes, ratings: {} }), '');
 });
 
-test('OptionSheet: column heads for 1 to 4 axes, and no table for more', () => {
-  const axes = (n: number) =>
-    Array.from({ length: n }, (_, i) => ({ key: `a${i}`, name: `Axis ${i}` }));
-  const sheet = (n: number) =>
-    ui.OptionSheet({ labelledBy: 'q4-title', axes: axes(n), options: ['x'] });
-  assert.match(sheet(4), /class="g-sheet g-sheet-table" style="--axes:4"/);
-  assert.match(
-    sheet(4),
-    /<div class="g-axes" aria-hidden="true"><span>Axis 0</,
-  );
-  for (const n of [0, 5]) assert.doesNotMatch(sheet(n), /g-axes|g-sheet-table/);
+test('Option: the ratings are the last line, below the reason', () => {
+  const html = ui.Option({
+    q: 'q4',
+    k: 'A',
+    textHtml: 'x',
+    axes: [{ key: 'ux', name: 'User experience' }],
+    ratings: { ux: 'good' },
+    whyHtml: 'Because.',
+  });
+  assert.ok(html.indexOf('g-why') < html.indexOf('g-ratings'));
 });
 
 test('OptionSheet: a radio group or a group, named by the question', () => {
