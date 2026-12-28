@@ -1,0 +1,598 @@
+<!doctype html>
+<html lang="en" data-theme="__GRILL_THEME__">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>grill</title>
+<!-- grill-ui -->
+</head>
+<body class="g-app">
+<div id="banner"></div>
+<div id="page" class="g-page"><div id="map"></div><main id="doc" class="g-doc"></main></div>
+<main id="visual" class="g-visual" aria-label="Visual" hidden><div id="visual-strip"></div><iframe id="visual-frame" title="Visual" sandbox="allow-scripts"></iframe><aside id="visual-talk"></aside></main>
+<div id="bar" class="g-dock"></div>
+<div id="panels"></div>
+<script>
+"use strict";
+const ui = grillUI, esc = ui.esc;
+const $ = (id) => document.getElementById(id);
+// ---- markdown BEGIN ----
+// Minimal markdown (issue #9, fork). Keep in sync with markdown.mjs.
+// Escape first, then inline code, bold, italic, and safe links only.
+const formatInline = (text) => text
+  .replace(/\*\*(?!\s)([^*]+?)(?<!\s)\*\*/g, (_, b) => `<strong>${b}</strong>`)
+  .replace(/(?<!\*)\*(?!\s)([^*]+?)(?<!\s)\*(?!\*)/g, (_, i) => `<em>${i}</em>`)
+  .replace(/(^|\W)_([^_]+?)_(\W|$)/g, (_, pre, i, post) => `${pre}<em>${i}</em>${post}`);
+const isSafeMdUrl = (url) => /^https?:\/\/[^\s"'<>]+$/.test(url); // absolute http(s) only
+const md = (s) => {
+  const codes = [];
+  const noCode = esc(s).replace(/`([^`\n]+?)`/g, (_, code) => {
+    codes.push(`<code>${code}</code>`);
+    return `\0CODE${codes.length - 1}\0`;
+  });
+  const links = [];
+  const withLinks = noCode.replace(/\[([^\]]+?)\]\(([^)\s]+?)\)/g, (m, label, url) => {
+    if (!isSafeMdUrl(url)) return m;
+    links.push(`<a href="${url}" target="_blank" rel="noopener noreferrer">${formatInline(label)}</a>`);
+    return `\0LINK${links.length - 1}\0`;
+  });
+  const formatted = formatInline(withLinks);
+  return formatted
+    .replace(/\0LINK(\d+)\0/g, (m, n) => links[Number(n)] ?? m)
+    .replace(/\0CODE(\d+)\0/g, (m, n) => codes[Number(n)] ?? m);
+};
+// ---- markdown END ----
+const WORKING_GRACE_MS = 5 * 60 * 1000;
+const DRAW_GRACE_MS = 10 * 60 * 1000; // a background draw older than this is treated as stuck: "Draw it again" comes back
+const GONE_AFTER_MS = 3000;
+const LAST_MESSAGES = 6;
+// LAN mode mints a per-serve token and puts it in the page URL (?t=...). The
+// page carries it on every fetch so a LAN socket that requires it keeps working;
+// on loopback there is no token and the paths stay exactly as before.
+const LAN_TOKEN = new URLSearchParams(location.search).get("t") || "";
+const withToken = (p) => LAN_TOKEN ? p + (p.includes("?") ? "&" : "?") + "t=" + encodeURIComponent(LAN_TOKEN) : p;
+
+let S = null, raw = null, storeKey = null;
+let lastOk = Date.now(), gone = false, badLink = false, confirmFinish = false, sending = false, sendError = "", allDecisions = false;
+const older = new Set(); // discussions that show all their messages
+// GET /listener: has an agent shown a sign of life lately? null until known, and an unknown
+// listener counts as listening, so the page never warns on a guess.
+let listener = null;
+let local = fresh();
+function fresh() { return { staged: {}, pending: [], drafts: {}, opened: {}, view: "questions", seen: 0, vfeedback: [], subagent: true }; }
+function load() { local = fresh(); try { const v = localStorage.getItem(storeKey); if (v) local = Object.assign(fresh(), JSON.parse(v)); } catch {} }
+function save() { try { localStorage.setItem(storeKey, JSON.stringify(local)); } catch {} }
+
+// ---- data helpers ----
+const qs = () => (S && Array.isArray(S.questions) ? S.questions : []);
+const byId = (id) => qs().find((q) => q.id === id);
+const isOpen = (q) => q.status === "open" || q.status === "reopened";
+const roundOf = (q) => Number(q.round) || 0;
+const curRound = () => qs().reduce((m, q) => Math.max(m, roundOf(q)), 0);
+const rounds = () => { const m = new Map(); for (const q of qs()) { const r = roundOf(q); if (!m.has(r)) m.set(r, []); m.get(r).push(q); } return [...m.entries()].sort((a, b) => a[0] - b[0]).map(([r, list]) => { const l = byLevel(list); return [r, [...l.filter((q) => !isQuickType(q)), ...l.filter(isQuickType)]]; }); };
+// Importance levels: how much attention a question deserves. Within a round the list sorts where
+// your judgment matters first; a question with no level sorts with Check, and a round with no
+// levels at all keeps its order, so an older session looks exactly as it did.
+const LEVELS = {
+  careful: ["Decide carefully", "High stakes and a close call. Your judgement changes the result."],
+  yours: ["Your call", "A question of taste. The agent has only a lean."],
+  check: ["Check", "High stakes, but the answer is clear. Read the reason and confirm."],
+  skim: ["Skim", "Low stakes. Accept, unless you see a problem."],
+};
+const LEVEL_RANK = { careful: 0, yours: 1, check: 2, skim: 3 };
+const levelOf = (q) => (q && typeof q.level === "string" && Object.hasOwn(LEVELS, q.level) ? q.level : null);
+const byLevel = (list) => (!list.some(levelOf) ? list
+  : list.slice().sort((a, b) => LEVEL_RANK[levelOf(a) || "check"] - LEVEL_RANK[levelOf(b) || "check"] || String(a.id).localeCompare(String(b.id), undefined, { numeric: true })));
+// Ratings: each option scored good|mixed|poor|na on the grill's axes (these four unless the agent
+// replaced them at the start).
+const DEFAULT_AXES = [{ key: "ux", name: "User experience" }, { key: "correct", name: "Technical correctness" }, { key: "risk", name: "Risk" }, { key: "cost", name: "Cost" }];
+const axes = () => (S && Array.isArray(S.axes) && S.axes.length ? S.axes.filter((a) => a && typeof a.key === "string") : DEFAULT_AXES);
+const locked = () => !!(S && S.finished);
+const visual = () => (S && S.visual && typeof S.visual === "object" ? S.visual : null);
+const hasVisual = () => { const v = visual(); return !!v && (Number(v.version) || 0) >= 1; }; // version 0 = first draw still running, nothing to show
+const drawing = () => { const v = visual(); return v && v.drawing && typeof v.drawing === "object" ? v.drawing : null; };
+const drawStuck = () => { const d = drawing(); return !!d && Date.now() - Date.parse(d.since || 0) > DRAW_GRACE_MS; };
+const inVisual = () => local.view === "visualize" && hasVisual();
+// A multi question takes a set of options: rec.options and answer.options. A single one
+// takes rec.option and answer.option. keysOf reads either shape, so callers need not care.
+const isMulti = (q) => !!(q && q.multi);
+const keysOf = (x) => (x && Array.isArray(x.options) ? x.options : x && x.option ? [x.option] : []);
+const recKeys = (q) => keysOf(q && q.rec);
+const hasRec = (q) => recKeys(q).length > 0 || !!(q.rec && q.rec.text);
+const sameKeys = (a, b) => a.length === b.length && a.every((k) => b.includes(k));
+const up = (id) => String(id).toUpperCase();
+const count = (n, one, many) => n + " " + (n === 1 ? one : many || one + "s");
+const timeOf = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); };
+const fmtMs = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return s < 60 ? s + "s" : Math.floor(s / 60) + "m " + (s % 60) + "s"; };
+// The short form of an option: its bold first words when it has them, else all of it.
+const gist = (text) => { const m = /^\s*\*\*(?!\s)([^*]+?)\*\*/.exec(String(text ?? "")); return m ? m[1] : String(text ?? ""); };
+// An answer in one line. letters: true puts the letter of each option before its text.
+function answerHtml(q, a, letters) {
+  const keys = keysOf(a);
+  if (!keys.length) return md((a && a.text) || "");
+  return keys.map((k) => { const o = (q.options || []).find((x) => x.k === k); return (letters ? "<strong>" + esc(k) + ".</strong> " : "") + md(gist(o ? o.text : k)); }).join(letters || keys.length < 2 ? " " : " + ");
+}
+
+// ---- polling ----
+async function poll() {
+  try {
+    const r = await fetch(withToken("/state"), { cache: "no-store" });
+    badLink = r.status === 403;
+    if (!r.ok) throw new Error(String(r.status));
+    const text = await r.text();
+    lastOk = Date.now(); gone = false;
+    listener = await fetch(withToken("/listener"), { cache: "no-store" }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+    if (text !== raw) { raw = text; S = JSON.parse(text); onState(); } else render();
+  } catch {
+    if (Date.now() - lastOk > GONE_AFTER_MS) gone = true;
+    render();
+  }
+  setTimeout(poll, 1000);
+}
+let shownRound = 0;
+function onState() {
+  const key = "grill:" + (S.project || "") + ":" + (S.created || "");
+  if (key !== storeKey) { storeKey = key; load(); shownRound = curRound(); }
+  const handled = Number((S.agent || {}).handled) || 0;
+  const done = local.pending.filter((p) => p.seq <= handled);
+  if (done.length) {
+    local.pending = local.pending.filter((p) => p.seq > handled);
+    // a question that you opened again closes when the agent records its new answer
+    for (const a of done.flatMap((p) => p.actions)) if (a.type === "answer" || a.type === "defer") delete local.opened[a.q];
+    save();
+  }
+  render();
+  if (curRound() > shownRound) {
+    shownRound = curRound();
+    const act = document.activeElement; // never move the page while you write
+    if (!inVisual() && !document.querySelector("dialog[open]") && !(act && act.tagName === "TEXTAREA" && act.value)) goTo("round");
+  }
+}
+
+// ---- staging ----
+const st = (id) => (local.staged[id] = local.staged[id] || {});
+const draft = (id) => (local.drafts[id] = local.drafts[id] || {});
+const prune = (id) => { const s = local.staged[id]; if (s && !s.answer && !s.defer && !s.reopen && !(s.thread && s.thread.length)) delete local.staged[id]; };
+function commit() { save(); render(); }
+function stageAnswer(id, answer) { const s = st(id); s.answer = answer; delete s.defer; delete s.reopen; commit(); }
+// Selecting an option of a multi question toggles it in the staged set. The set starts from
+// what is staged, else from the recorded answer, so changing an answer edits it instead of
+// starting over. An emptied set unstages the answer.
+function toggleOption(q, k) {
+  const s = local.staged[q.id];
+  const base = s && s.answer && s.answer.kind !== "text" ? keysOf(s.answer) : q.status === "answered" && !(s && s.answer) ? keysOf(q.answer) : [];
+  const next = base.includes(k) ? base.filter((x) => x !== k) : base.concat(k);
+  if (!next.length) return clearStaged(q.id);
+  stageKeys(q, next);
+}
+function stageKeys(q, keys) {
+  const order = (q.options || []).map((o) => o.k);
+  const sorted = keys.slice().sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  stageAnswer(q.id, { kind: sameKeys(sorted, recKeys(q)) ? "accept" : "option", options: sorted });
+}
+function pick(q, k) { if (isMulti(q)) toggleOption(q, k); else stageAnswer(q.id, { kind: k === (q.rec || {}).option ? "accept" : "option", option: k }); }
+function accept(q) {
+  if (!recKeys(q).length) stageAnswer(q.id, { kind: "text", text: q.rec.text });
+  else if (isMulti(q)) stageKeys(q, recKeys(q));
+  else stageAnswer(q.id, { kind: "accept", option: q.rec.option });
+}
+function stageDefer(id) { const s = st(id); s.defer = true; delete s.answer; delete s.reopen; commit(); }
+function stageReopen(id) { const s = st(id); s.reopen = true; delete s.answer; delete s.defer; commit(); }
+function clearStaged(id) {
+  const s = local.staged[id], q = byId(id);
+  // your own words go back to the field, so Clear loses nothing
+  if (s && s.answer && s.answer.kind === "text" && !draft(id).free && s.answer.text !== ((q && q.rec) || {}).text) { draft(id).free = s.answer.text; local.opened[id] = true; }
+  if (s) { delete s.answer; delete s.defer; delete s.reopen; prune(id); }
+  commit();
+}
+// The text of a field. id "__visual" is the feedback on the visual.
+function stageField(id, kind) {
+  const text = typed(local.drafts[id], kind);
+  if (!text) return false;
+  delete local.drafts[id][kind];
+  if (kind === "free") stageAnswer(id, { kind: "text", text }); else { addNote(id, text); commit(); }
+  return true;
+}
+function addNote(id, text) { if (id === "__visual") local.vfeedback.push(text); else (st(id).thread = st(id).thread || []).push(text); }
+function removeNote(id, i) {
+  if (id === "__visual") local.vfeedback.splice(i, 1);
+  else { const s = local.staged[id]; if (s && s.thread) { s.thread.splice(i, 1); prune(id); } }
+  commit();
+}
+// ---- pending: sent, not yet recorded by the agent (agent.handled < seq) ----
+const pendingActions = (id) => local.pending.flatMap((p) => p.actions.filter((a) => a.q === id));
+const lastPending = () => local.pending[local.pending.length - 1] || null;
+const isExploring = (id) => pendingActions(id).some((a) => a.type === "explore");
+const pendingOfType = (t) => local.pending.flatMap((p) => p.actions.filter((a) => a.type === t));
+const isVisualizing = () => pendingOfType("visualize").length > 0 || (!!drawing() && !drawStuck());
+// Every draw request says whether the agent should hand the drawing to a subagent (the default,
+// which keeps the markup out of the interview's context) or draw it inline, which is faster once
+// the grilling is done.
+const useSubagent = () => local.subagent !== false;
+const isFinishing = () => pendingOfType("finish").length > 0;
+const allSettled = () => qs().length > 0 && !qs().some(isOpen);
+// No agent is listening: sends are still accepted, but only queue until one resumes. Not shown
+// while the agent works, since it is busy with a send then rather than waiting for the next.
+const unheard = () => !!S && !S.finished && !gone && !!listener && listener.listening === false && (S.agent || {}).status !== "working";
+// When the agent started working, or null: from its own status, else from a send it has not
+// acknowledged yet, so the agent need not announce that it picked one up.
+const workingSince = () => { const a = (S && S.agent) || {}, lp = lastPending(); return a.status === "working" ? a.since || 0 : lp && !unheard() ? lp.at || 0 : null; };
+// Text typed in a discussion or feedback box but never added goes with the send as if added: a
+// note commits you to nothing (#32). typedNotes lists every such box, on any question, and
+// carryTyped stages them. A typed free-text answer is different: it would answer the question, so
+// it is never carried; typedAnswers names those so the bar can say they will not be sent.
+const typed = (d, k) => (d && typeof d[k] === "string" ? d[k].trim() : "");
+const typedNotes = () => Object.entries(local.drafts).filter(([id, d]) => typed(d, "thread") && (id === "__visual" ? hasVisual() : !!byId(id))).map(([id, d]) => ({ id, text: typed(d, "thread") }));
+const typedAnswers = () => Object.entries(local.drafts).filter(([id, d]) => id !== "__visual" && typed(d, "free") && byId(id)).map(([id]) => id);
+function carryTyped() { for (const { id, text } of typedNotes()) { addNote(id, text); delete local.drafts[id].thread; } commit(); }
+function stagedCount() {
+  let n = local.vfeedback.length + typedNotes().length;
+  for (const s of Object.values(local.staged)) n += (s.answer ? 1 : 0) + (s.defer ? 1 : 0) + (s.reopen ? 1 : 0) + (s.thread ? s.thread.length : 0);
+  return n;
+}
+function buildActions() {
+  const out = [];
+  for (const [q, s] of Object.entries(local.staged)) {
+    if (s.reopen) out.push({ q, type: "reopen" });
+    if (s.defer) out.push({ q, type: "defer" });
+    if (s.answer) { const a = { q, type: "answer", kind: s.answer.kind }; if (s.answer.option) a.option = s.answer.option; if (s.answer.options) a.options = s.answer.options; if (s.answer.text) a.text = s.answer.text; out.push(a); }
+    for (const t of s.thread || []) out.push({ q, type: "thread", text: t });
+  }
+  for (const t of local.vfeedback) out.push({ type: "visual-feedback", text: t, subagent: useSubagent() });
+  return out;
+}
+// disabled: the page cannot send now. why: it can, but the agent is silent for a long time.
+function sendState(needStaged = true) {
+  const a = (S && S.agent) || {}, lp = lastPending();
+  if (!S || locked() || gone || sending || (needStaged && !stagedCount())) return { disabled: true, why: "" };
+  if (a.status === "working") {
+    const ms = Date.now() - Date.parse(a.since || 0);
+    return ms > WORKING_GRACE_MS ? { disabled: false, why: "The agent has worked for " + fmtMs(ms) + ". It is possible that it stopped." } : { disabled: true, why: "" };
+  }
+  if (lp) { // sent, but the agent has not even picked it up yet: one event in flight at a time
+    const ms = Date.now() - Date.parse(lp.at || 0);
+    return ms > WORKING_GRACE_MS ? { disabled: false, why: "The agent did not answer your last Send for " + fmtMs(ms) + ". It is possible that it stopped." } : { disabled: true, why: "" };
+  }
+  return { disabled: false, why: "" };
+}
+async function post(actions) {
+  let r = null, j = {};
+  sending = true; sendError = ""; render();
+  try { r = await fetch(withToken("/send"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ actions }) }); j = await r.json().catch(() => ({})); } catch { r = null; }
+  sending = false;
+  if (j.ok) local.pending.push({ seq: j.seq, at: new Date().toISOString(), actions });
+  else sendError = String(j.error || (r && r.status) || "no server");
+  return !!j.ok;
+}
+async function sendStaged(extra = []) {
+  carryTyped();
+  if (await post(buildActions().concat(extra))) { local.staged = {}; local.vfeedback = []; }
+  confirmFinish = false; commit();
+}
+const send = () => { if (!sendState().disabled) return sendStaged(); };
+// Finish is not staged: confirming ships everything staged plus the finish action in one event, right away.
+const finishNow = () => { if (!sendState(false).disabled && !isFinishing()) return sendStaged([visual() ? { type: "finish", subagent: useSubagent() } : { type: "finish" }]); };
+// Visualize and Explore deeper are not staged either: one click, one event, so the work starts at once.
+async function visualize() { if (!sendState(false).disabled && !isVisualizing()) { await post([{ type: "visualize", subagent: useSubagent() }]); commit(); } }
+async function explore(id) { if (!sendState(false).disabled && !isExploring(id)) { await post([{ q: id, type: "explore" }]); commit(); } }
+
+// ---- rendering: each part is a string of HTML, and morph() changes only the nodes that differ ----
+const link = (label, act, q, more) => ui.TextLink({ label, about: q && "(" + up(q) + ")", data: { act, q }, ...more });
+const msgHtml = (m) => ui.Message({ who: m.who === "agent" ? "Agent" : "You", time: m.at && timeOf(m.at), html: md(m.text) });
+function discussionHtml(id, thread, sent, staged, { title, empty, label, about }) {
+  const lk = locked(), hidden = older.has(id) ? 0 : Math.max(0, thread.length - LAST_MESSAGES);
+  const messages = thread.slice(hidden).map(msgHtml)
+    .concat(sent.map((a) => ui.Message({ who: "You", state: "sent", html: md(a.text) })))
+    .concat(staged.map((t, i) => ui.Message({ who: "You", state: lk ? "not sent" : "staged", html: md(t), data: { act: "remove", q: id, i } })));
+  if (lk && !messages.length) return "";
+  return ui.Discussion({ title, empty, messages, older: hidden ? link("Show " + count(hidden, "older message"), "older", id, { about: "" }) : "",
+    composer: lk ? "" : ui.Composer({ q: id, id: id + "-thread", label, about, value: (local.drafts[id] || {}).thread }) });
+}
+function metaOf(q) {
+  const lv = levelOf(q), reason = String(q.levelReason || "").trim().replace(/\.$/, "");
+  return { q: q.id, levelName: lv && LEVELS[lv][0], reason: lv && reason && reason[0].toUpperCase() + reason.slice(1), deps: (q.deps || []).map(up).join(", "),
+    tags: [q.status === "deferred" && "Deferred", q.status === "reopened" && "Reopened", q.updated && "New recommendation"].filter(Boolean) };
+}
+// What you did with a question that the agent has not recorded: staged first, then sent.
+function moveOf(q) {
+  if (locked()) return {}; // nothing moves after the end: the bar names what was not sent
+  const s = local.staged[q.id] || {}, last = pendingActions(q.id).filter((a) => ["answer", "defer", "reopen"].includes(a.type)).pop();
+  if (s.answer || s.defer || s.reopen) return { state: "staged", answer: s.answer, other: s.defer ? "Defer this question" : s.reopen ? "Reopen this question" : "" };
+  if (last) return { state: "sent", answer: last.type === "answer" ? last : null, other: last.type === "defer" ? "Defer this question" : last.type === "reopen" ? "Reopen this question" : "" };
+  return {};
+}
+const toldAgent = (q) => (Array.isArray(q.thread) && q.thread.length) || pendingActions(q.id).some((a) => a.type === "thread" || a.type === "explore") || ((local.staged[q.id] || {}).thread || []).length;
+const hasDraft = (q) => { const d = local.drafts[q.id]; return !!(typed(d, "free") || typed(d, "thread")); };
+const isQuickType = (q) => ["yours", "check", "skim"].includes(levelOf(q)) && hasRec(q);
+const isQuick = (q) => isQuickType(q) && !local.opened[q.id] && !q.explore && !toldAgent(q) && !hasDraft(q);
+// A settled question is one row, until you open it or change it.
+const isRow = (q) => !isOpen(q) && !local.opened[q.id] && (locked() || !moveOf(q).state && !hasDraft(q) && !(local.staged[q.id] || {}).thread && !pendingActions(q.id).length);
+
+function questionHtml(q) {
+  if (isRow(q)) return ui.Decision({ id: q.id, titleHtml: esc(q.title), answerHtml: answerHtml(q, q.answer), deferred: q.status === "deferred", action: locked() ? "Read" : "" });
+  return isQuick(q) && isOpen(q) ? quickHtml(q) : fullHtml(q);
+}
+function quickHtml(q) {
+  const move = moveOf(q), rec = q.rec, keys = recKeys(q), n = (q.options || []).length;
+  return ui.QuickCheck({ id: q.id, ...metaOf(q), multi: isMulti(q) && !!move.answer, titleHtml: esc(q.title), state: move.state,
+    lead: keys.length ? (levelOf(q) === "yours" ? "My lean:" : "") : "The agent suggests:",
+    answerHtml: move.other || answerHtml(q, move.answer || rec, true), acceptLabel: ["Accept", keys.join(" + ")].filter(Boolean).join(" "), whyHtml: rec.why && md(rec.why),
+    links: [n ? link("Read the " + count(n, "option"), "open", q.id) : link("Write a different answer", "write", q.id), link("Ask a question", "ask", q.id)] });
+}
+function fullHtml(q) {
+  const id = q.id, lk = locked(), rec = q.rec || {}, yours = levelOf(q) === "yours", multi = isMulti(q), keys = recKeys(q), options = q.options || [], move = moveOf(q);
+  const recorded = q.status === "answered" ? q.answer : null, shown = move.answer || recorded, state = move.answer ? move.state : recorded ? "decided" : "";
+  const sent = pendingActions(id).filter((a) => a.type === "answer").pop();
+  const why = rec.why ? md(rec.why) : "", onOption = !multi && keys.length === 1;
+  const was = (k) => (keysOf(shown).includes(k) ? "" : move.state === "staged" && keysOf(sent).includes(k) ? "Sent before" : move.answer && keysOf(recorded).includes(k) ? "Your decision now" : "");
+  const rows = options.map((o) => {
+    const isRec = keys.includes(o.k), on = keysOf(shown).includes(o.k);
+    return ui.Option({ q: id, k: o.k, textHtml: md(o.text), multi, checked: on, state: on ? state : "", was: was(o.k), locked: lk, axes: axes(), ratings: yours ? null : o.ratings,
+      flag: isRec && (yours ? { label: "My lean" } : { label: "Recommended", tone: "recommended" }), whyHtml: isRec && onOption && why, whyLabel: yours && "Why I lean to " + o.k });
+  });
+  const own = shown && !keysOf(shown).length ? ui.OwnAnswer({ q: id, state, answerHtml: md(shown.text) }) : "";
+  const field = lk || (own && state === "staged") ? "" : ui.OwnAnswer({ q: id, draft: (local.drafts[id] || {}).free, placeholder: options.length ? "Write a different answer" : "Write your answer" });
+  const suggests = !keys.length && !!rec.text, gate = sendState(false), x = q.explore;
+  const links = lk ? [] : [
+    options.length && (isExploring(id) ? ui.Busy({ label: "The agent writes the pros and cons" }) : link(x ? "Explore again" : "Explore deeper", "explore", id, { disabled: gate.disabled })),
+    isOpen(q) ? link("Defer this question", "defer", id) : link("Reopen this question", "reopen", id)];
+  if (local.opened[id] && (isQuickType(q) || !isOpen(q))) links.push(link("Close", "fold", id));
+  return ui.Question({ id, parts: [
+    ui.QuestionHead({ id, titleHtml: esc(q.title), bodyHtml: q.body && md(q.body), ...metaOf(q) }),
+    suggests && ui.Suggestion({ q: id, textHtml: md(rec.text), whyHtml: why, locked: lk }),
+    move.other && ui.StagedAction({ q: id, label: move.other, state: move.state }),
+    multi && options.length && !lk && ui.SelectHint({ q: id, acceptLabel: keys.length && "Accept the recommended " + keys.join(" + ") }),
+    (rows.length || own || field) && ui.OptionSheet({ labelledBy: id + "-title", multi: multi || !rows.length, options: rows, own: own + field, whyLabel: keys.length ? "Why " + keys.join(" + ") : "Why", whyHtml: !onOption && !suggests && why }),
+    links.length && ui.Links({ links }),
+    x && Array.isArray(x.rows) && x.rows.length && ui.ProsCons({ rows: x.rows.map((r) => ({ k: r.option, prosHtml: (Array.isArray(r.pros) ? r.pros : []).map(md), consHtml: (Array.isArray(r.cons) ? r.cons : []).map(md) })) }),
+    discussionHtml(id, Array.isArray(q.thread) ? q.thread : [], pendingActions(id).filter((a) => a.type === "thread"), (local.staged[id] || {}).thread || [], { about: "for " + up(id) }),
+  ] });
+}
+
+function docHtml() {
+  if (!S) return ui.Wait({ title: "The page connects to the grill…", text: "This usually takes less than 1 second." });
+  const intent = typeof S.intent === "string" ? S.intent.trim() : "", cur = curRound(), all = rounds(), lk = locked();
+  const goes = S.doc && !lk ? "The result goes to " + S.doc + "." : "";
+  const files = lk ? "" : S.rules === "mattpocock" ? "Settled terms go to the glossary, and each decision that you approve becomes an ADR."
+    : S.rules === "standalone" ? "This grill writes no glossary and no ADR." : "";
+  const out = [ui.DocumentHead({ title: S.topic || "Grill", intentHtml: esc([intent && !/[.!?…]$/.test(intent) ? intent + "." : intent, goes, files].filter(Boolean).join(" ")) })];
+  // Settled questions and all earlier rounds come first, then what this round asks of you.
+  const flat = all.flatMap(([, list]) => list), first = flat.filter((q) => lk || roundOf(q) < cur || !isOpen(q)), now = flat.filter((q) => !first.includes(q));
+  const rows = first.filter(isRow), fold = rows.length > 3 && now.length > 0 && !allDecisions, last = rows[rows.length - 1];
+  if (first.length) out.push('<div class="g-decisions" id="decisions">' + first.filter((q) => !fold || !isRow(q) || q === last).map(questionHtml).join("") + (fold ? "<p>" + link("Read all " + rows.length + " decisions", "all") + "</p>" : "") + "</div>");
+  if (S.note) out.push(ui.Note({ html: md(S.note) }));
+  if (!flat.length) out.push(ui.Wait({ title: "The agent prepares the first questions.", text: "It reads the codebase and the documents first. You can leave this page open. The questions appear here." }));
+  if (!flat.length || lk) return out.join("");
+  const quick = now.filter(isQuickType), hard = now.filter((q) => !isQuickType(q)), checks = count(quick.length, "quick check"), working = workingSince() !== null;
+  out.push(ui.SectionHead({ id: "round", title: "Round " + cur, detail: working ? "You can continue to read and stage answers. Send is available when the agent is ready."
+    : !now.length ? "No open question in this round." : !hard.length ? "No difficult decision in this round" : count(hard.length, "difficult decision") + (quick.length ? " and " + checks : "") }));
+  out.push(...hard.map(questionHtml));
+  if (hard.length && quick.length) out.push(ui.SectionHead({ id: "checks", title: checks, detail: "The agent proposes an answer. Accept it, or read the options." }));
+  out.push(...quick.map(questionHtml));
+  const skim = skims();
+  if (skim.length > 1) out.push('<div class="g-accept-all">' + ui.Button({ label: "Accept the " + skim.length + " low-stakes answers", variant: "soft", data: { act: "accept-skim" } }) + "</div>");
+  return out.join("");
+}
+const skims = () => qs().filter((q) => levelOf(q) === "skim" && isOpen(q) && isQuick(q) && !moveOf(q).state);
+
+// ---- the reading map, and the same list in the More panel ----
+const wordsOf = (q) => [q.title, q.body, (q.rec || {}).why, (q.rec || {}).text, ...(q.options || []).map((o) => o.text)].join(" ").split(/\s+/).filter(Boolean).length;
+const stateOf = (q) => ({ staged: "Staged", sent: "Sent" }[moveOf(q).state] || { answered: "Decided", deferred: "Deferred", reopened: "Reopened" }[q.status] || "Open");
+let inView = "";
+function mapRounds() {
+  const cur = curRound(), all = rounds(), early = all.filter(([r]) => r < cur), ids = early.flatMap(([, list]) => list);
+  const item = (q) => ({ label: up(q.id), href: "#" + q.id, state: stateOf(q), pending: !!moveOf(q).state, decided: q.status === "answered" && !moveOf(q).state, lines: Math.round(wordsOf(q) / 12), current: q.id === inView, kind: isQuickType(q) ? "quick check" : "difficult" });
+  const group = ids.length > 4 && ids.every((q) => q.status === "answered" && isRow(q));
+  const names = ids.map((q) => up(q.id)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  return (group ? [{ label: early.length > 1 ? "Rounds " + early[0][0] + " to " + early[early.length - 1][0] : "Round " + early[0][0], items: [{ label: names[0] + "–" + names[names.length - 1], href: "#decisions", state: "Decided", decided: true }] }] : early.map(([r, list]) => ({ label: "Round " + r, items: list.map(item) })))
+    .concat(all.filter(([r]) => r === cur).map(([r, list]) => ({ label: "Round " + r, current: !locked(), items: list.map(item) })));
+}
+function mapHtml() {
+  if (!qs().length) return "";
+  const words = qs().filter((q) => isOpen(q) && !moveOf(q).state).reduce((n, q) => n + wordsOf(q), 0);
+  return ui.ReadingMap({ rounds: mapRounds(), left: words && !locked() && workingSince() === null ? count(Math.ceil(words / 200), "minute") + " left to read" : "" });
+}
+
+// ---- the action bar ----
+function summary() {
+  const typedOn = new Set(typedNotes().map((n) => n.id)), out = [];
+  const notes = (n) => (n ? "+" + count(n, "message") : "");
+  for (const id of new Set([...Object.keys(local.staged), ...typedOn])) {
+    if (id === "__visual") continue;
+    const s = local.staged[id] || {}, keys = keysOf(s.answer), n = (s.thread || []).length + (typedOn.has(id) ? 1 : 0);
+    const what = s.answer ? up(id) + " → " + (keys.join(" + ") || "text") : up(id) + (s.defer ? " deferred" : s.reopen ? " reopened" : "");
+    out.push([what, notes(n)].filter(Boolean).join(", "));
+  }
+  const v = local.vfeedback.length + (typedOn.has("__visual") ? 1 : 0);
+  if (v) out.push("visual, " + notes(v));
+  const n = stagedCount(), shown = out.length > 3 ? out.slice(0, 2).concat("and " + (out.length - 2) + " more") : out;
+  return n ? n + " staged: " + shown.join(" · ") : "";
+}
+function toolsOf() {
+  const lk = locked(), gate = sendState(false), v = visual(), terms = S && Array.isArray(S.terms) ? S.terms.length : 0;
+  const visualLabel = inVisual() ? "Back to questions" : Number(v && v.version) > local.seen ? "Open the visual" : "Visual · v" + (v && v.version);
+  const tool = (label, act, more) => ui.Button({ label, data: { act }, ...more });
+  const drawsFirst = !hasVisual() && isVisualizing();
+  return [tool("Terms" + (terms ? " · " + terms : ""), "terms"),
+    hasVisual() ? tool(visualLabel, "visual") : lk ? "" : drawsFirst ? tool("Drawing", "visual", { busy: true }) : tool("Visualize", "visual", { disabled: gate.disabled || !qs().length }),
+    tool("Settings", "settings"),
+    lk ? "" : isFinishing() ? tool("Finishing", "finish", { busy: true }) : tool("Finish grill", "finish", { disabled: gate.disabled || !qs().length, variant: readyToFinish() ? "primary" : "quiet" })];
+}
+const readyToFinish = () => allSettled() && !stagedCount() && !typedAnswers().length && !sendState(false).disabled;
+function barHtml() {
+  const n = stagedCount(), gate = sendState(), busy = sendState(false), a = (S && S.agent) || {}, since = workingSince(), tools = toolsOf();
+  if (locked()) {
+    const later = qs().filter((q) => q.status === "deferred").length;
+    return ui.ActionBar({ signal: "done", status: count(qs().filter((q) => q.status === "answered").length, "decision") + (later ? ", " + later + " deferred" : ""), detail: "Finished" + (S.finished.at ? " at " + timeOf(S.finished.at) : "") + (n ? " · " + count(n, "staged item") + " not sent" : ""), tools });
+  }
+  if (confirmFinish) return ui.Confirm({ title: "Finish this grill?", detail: n ? "The agent gets the " + count(n, "staged item") + ", writes the design doc, and stops." : "The agent writes the design doc and stops.",
+    actions: [ui.Button({ label: "Cancel", data: { act: "finish-no" } }), ui.Button({ label: "Finish grill", variant: "primary", disabled: busy.disabled, data: { act: "finish-yes" } })] });
+  const own = ["explore", "visualize", "finish"], sent = local.pending.flatMap((p) => p.actions).filter((x) => !own.includes(x.type)).length, waits = local.pending.length > 0;
+  const loose = typedAnswers().map(up), looseText = loose.length ? "The text on " + loose.join(", ") + " is not staged." : "";
+  const list = summary(), sentText = sent ? "Sent " + sent : "Sent";
+  let status = !waits ? list : list ? sentText + " · " + list : unheard() ? sentText + ". " + (sent > 1 ? "They wait" : "It waits") + " in the queue." : sentText + " to the agent";
+  if (isFinishing() && !list) status = "The agent writes the design doc";
+  status = [looseText && status && !/\.$/.test(status) ? status + "." : status, looseText].filter(Boolean).join(" ");
+  let signal = "waiting", detail = "Agent waiting for you" + (a.since ? " · since " + timeOf(a.since) : "");
+  if (!S) { signal = gone ? "idle" : "working"; status = "Not connected yet"; detail = gone ? "Not connected" : "The page connects to the grill server"; }
+  else if (gone) { signal = "idle"; detail = "Not connected"; }
+  else if (sendError) { signal = "warn"; status = "The Send failed: " + sendError + "." + (n ? " Your " + (n === 1 ? "staged item is" : n + " items are") + " still staged." : ""); detail = "Try again"; }
+  else if (busy.why) { signal = "warn"; detail = busy.why; }
+  else if (since !== null) { signal = "working"; detail = "Agent working · " + fmtMs(Date.now() - Date.parse(since)) + (n ? ". You can send again when the agent is ready." : ""); }
+  else if (looseText) { signal = "warn"; detail = "Select Stage text to include it"; }
+  else if (unheard()) { signal = "idle"; detail = waits ? "No agent is listening. Resume the grill in the terminal." : "No agent is listening. A Send waits until the agent resumes."; }
+  else if (!hasVisual() && drawStuck()) { signal = "warn"; detail = "The visual is not ready after 10 minutes. You can visualize again."; }
+  else if (readyToFinish()) { detail = "Finish writes the design doc"; status = "All questions are decided"; }
+  else if (hasVisual() && !inVisual() && Number(visual().version) > local.seen) detail = "The visual is ready · agent waiting for you";
+  const label = !n || gone ? "Send to Agent" : "Send " + n + (sendError ? " again" : busy.why ? " anyway" : " to Agent");
+  return ui.ActionBar({ signal, status: status || (qs().length ? "Nothing staged" : "Nothing to send yet"), detail, tools, primary: ui.Button({ label, variant: "primary", disabled: gate.disabled, data: { act: "send" } }),
+    narrowPrimary: readyToFinish() ? ui.Button({ label: "Finish grill", variant: "primary", data: { act: "finish" } }) : "" });
+}
+function bannerHtml() {
+  if (locked()) return ui.Banner({ title: "This grill is finished.", html: esc("The design doc is in " + (S.finished.doc || S.doc || "the doc path") + (S.finished.visual ? ", and the visual is in " + S.finished.visual : "") + ".") });
+  if (!gone) return "";
+  return badLink ? ui.Banner({ tone: "warn", title: "This link is no longer valid.", html: "Open the new link from the terminal." })
+    : ui.Banner({ tone: "warn", title: "The grill server stopped.", html: "Your staged answers are safe in this browser. Resume the grill from the terminal, and this page connects again." });
+}
+
+// ---- the visual: only a version bump reloads the frame, and version 0 has no file to show ----
+function renderVisual() {
+  const on = inVisual(), v = visual(), frame = $("visual-frame");
+  $("page").hidden = on; $("visual").hidden = !on;
+  if (!hasVisual()) { if (frame.dataset.v) { frame.removeAttribute("src"); delete frame.dataset.v; } return; }
+  if (frame.dataset.v !== String(v.version)) { frame.dataset.v = String(v.version); frame.setAttribute("src", withToken("/visual?v=" + encodeURIComponent(v.version))); }
+  if (!on) return;
+  if (local.seen !== Number(v.version)) { local.seen = Number(v.version); save(); }
+  const kind = v.kind === "diagram" ? "Diagram" : "Prototype", version = "version " + v.version, off = sendState(false).disabled, again = "Draw it again", data = { act: "draw" };
+  const strip = locked() ? { kind, detail: version + ", final" }
+    : isVisualizing() ? { kind, detail: version, action: ui.Busy({ label: "Drawing version " + (Number(v.version) + 1) }) }
+    : drawStuck() ? { tone: "warn", detail: "The visual is not ready after 10 minutes.", action: ui.TextLink({ label: again, disabled: off, data }) }
+    : v.stale ? { kind, detail: version + " is older than your last decisions", action: ui.Button({ label: again, variant: "soft", disabled: off, data }) }
+    : { kind, detail: version + (v.at ? " at " + timeOf(v.at) : "") + (v.note ? ", " + v.note : ""), action: ui.TextLink({ label: again, disabled: off, data }) };
+  morph($("visual-strip"), ui.VisualStrip(strip));
+  morph($("visual-talk"), discussionHtml("__visual", Array.isArray(v.thread) ? v.thread : [], pendingOfType("visual-feedback"), local.vfeedback,
+    { title: "Feedback on the visual", label: "Write what is wrong", about: "in the visual", empty: "No messages. Write what is wrong or missing. The agent draws the visual again after the next Send. If your text changes a decision, the agent opens that question again." }));
+}
+
+function panelsHtml() {
+  const terms = S && Array.isArray(S.terms) ? S.terms : [];
+  const list = (items) => ui.TermList({ terms: items.map(([name, html, avoid]) => ui.Term({ name, html, avoid })), empty: "No terms yet. The agent adds a word here when its meaning is clear." });
+  return ui.Panel({ id: "terms", title: "Terms", children: [list(terms.map((t) => [t.term, md(t.def), (t.avoid || []).join(", ")]))] })
+    + ui.Panel({ id: "levels", title: "Importance levels", children: [list(Object.values(LEVELS).map(([name, text]) => [name, esc(text)]))] })
+    + ui.Panel({ id: "settings", title: "Settings", children: [ui.Choices({ name: "theme", legend: "Theme", options: [["system", "System"], ["light", "Light"], ["dark", "Dark"]], value: document.documentElement.dataset.theme }),
+      !locked() && ui.Checkbox({ id: "use-subagent", label: "Use a subagent for the visual", help: "The agent can continue the grill while the subagent draws. Set this to off for a faster visual at the end.", checked: useSubagent() })] })
+    + ui.Panel({ id: "more", title: "More", children: [...toolsOf(), qs().length && ui.QuestionList({ items: mapRounds().reverse().flatMap((r) => r.items).map((i) => ({ ...i, state: i.state + (i.kind && !i.decided && !locked() ? ", " + i.kind : "") })) })] });
+}
+
+function render() {
+  const act = document.activeElement, home = act && act.closest("section[id], .g-decision[id], #bar, #visual-talk");
+  const typing = act && act.closest("dialog, #page, #visual, #bar") ? act : null;
+  document.title = "grill" + (S ? " · " + (S.topic || "") + (typeof S.intent === "string" && S.intent.trim() ? " — " + S.intent.trim().slice(0, 80) : "") : "");
+  morph($("banner"), bannerHtml());
+  morph($("doc"), docHtml());
+  renderVisual();
+  findInView(); morph($("map"), mapHtml());
+  morph($("bar"), barHtml());
+  morph($("panels"), panelsHtml());
+  if (typing && !typing.isConnected && home) refocus(home.id, typing.dataset.act);
+}
+// The control you used is gone (Accept became a staged row, say): go to the one that undoes it, else to the title.
+function refocus(id, act) {
+  const at = $(id), next = { clear: '[data-act="accept"], input:not(:disabled), textarea', finish: '[data-act="finish-yes"]', remove: '[data-draft="thread"]' }[act] || '[data-act="clear"]';
+  const el = at && (at.querySelector(next) || at.querySelector('[id$="-title"]') || at.querySelector("button:not(:disabled)"));
+  if (el) focusOn(el, { preventScroll: true });
+}
+function focusOn(el, options) { if (!el.matches("a, button, input, textarea")) el.tabIndex = -1; el.focus(options); }
+// Change el to match html and keep every node that stays: focus, text selection, scroll position
+// and what a screen reader reads survive the agent's updates.
+const drawn = new Map();
+function morph(el, html) {
+  if (drawn.get(el) === html) return;
+  drawn.set(el, html);
+  const t = document.createElement("template"); t.innerHTML = html;
+  morphChildren(el, t.content);
+}
+function morphChildren(el, next) {
+  let a = el.firstChild;
+  for (const b of [...next.childNodes]) {
+    let hit = a;
+    while (hit && !(hit.nodeName === b.nodeName && (hit.id || "") === (b.id || ""))) hit = b.id || hit.id ? hit.nextSibling : null;
+    if (!hit) { el.insertBefore(b, a); continue; }
+    while (a !== hit) { const n = a.nextSibling; a.remove(); a = n; }
+    morphNode(a, b); a = a.nextSibling;
+  }
+  while (a) { const n = a.nextSibling; a.remove(); a = n; }
+}
+function morphNode(a, b) {
+  if (a.nodeType !== 1) { if (a.data !== b.data) a.data = b.data; return; }
+  for (const { name, value } of [...b.attributes]) if (a.getAttribute(name) !== value) a.setAttribute(name, value);
+  for (const { name } of [...a.attributes]) if (!b.hasAttribute(name) && name !== "tabindex" && !(name === "open" && a.nodeName === "DIALOG")) a.removeAttribute(name);
+  if (a.nodeName === "INPUT") a.checked = b.checked;
+  else if (a.nodeName === "TEXTAREA") { if (a.value !== b.value) a.value = b.value; } else morphChildren(a, b);
+}
+
+// ---- events ----
+function goTo(id, focusId) {
+  if (inVisual()) { local.view = "questions"; commit(); }
+  const el = $(id), to = $(focusId) || $(id + "-title") || el;
+  if (!el) return;
+  focusOn(to, { preventScroll: true });
+  (focusId ? to : el).scrollIntoView({ block: focusId ? "center" : "start" });
+}
+function openQuestion(id, focusId) { local.opened[id] = true; commit(); goTo(id, focusId); }
+const show = (id) => $(id).showModal();
+let readAt = 0; // where you were in the questions before you opened the visual
+const ACTS = {
+  send, "finish-yes": finishNow, draw: visualize, more: () => show("more"), terms: () => show("terms"), settings: () => show("settings"), levels: () => show("levels"),
+  close: (d, el) => el.closest("dialog").close(),
+  finish: () => { confirmFinish = true; render(); $("bar").querySelector('[data-act="finish-yes"]').focus(); },
+  "finish-no": () => { confirmFinish = false; render(); },
+  visual: () => { if (!hasVisual()) return visualize(); const back = inVisual(); if (!back) readAt = scrollY; local.view = back ? "questions" : "visualize"; commit(); scrollTo(0, back ? readAt : 0); },
+  accept: (d) => accept(byId(d.q)), "accept-skim": () => skims().forEach(accept),
+  clear: (d) => { const q = byId(d.q), s = local.staged[d.q]; if (d.k && isMulti(q) && s && s.answer) toggleOption(q, d.k); else clearStaged(d.q); },
+  "stage-text": (d) => stageField(d.q, "free"), add: (d) => stageField(d.q, "thread"), remove: (d) => removeNote(d.q, Number(d.i)),
+  defer: (d) => stageDefer(d.q), reopen: (d) => stageReopen(d.q), explore: (d) => explore(d.q),
+  open: (d) => openQuestion(d.q), ask: (d) => openQuestion(d.q, d.q + "-thread"), write: (d) => openQuestion(d.q, d.q + "-own"),
+  fold: (d) => { delete local.opened[d.q]; commit(); goTo(d.q); },
+  older: (d) => { older.add(d.q); render(); }, all: () => { allDecisions = true; render(); goTo("decisions"); },
+};
+document.addEventListener("click", (e) => {
+  const panel = e.target.closest("dialog"), el = e.target.closest("[data-act]"), a = e.target.closest('a[href^="#"]');
+  if (e.target === panel) return panel.close(); // the area around the panel
+  if (panel && panel.id === "more" && (el || a)) panel.close();
+  if (a) { e.preventDefault(); const id = a.getAttribute("href").slice(1); if (!$(id) && byId(id)) { allDecisions = true; render(); } goTo(id); }
+  else if (el && Object.hasOwn(ACTS, el.dataset.act)) ACTS[el.dataset.act](el.dataset, el);
+});
+document.addEventListener("change", (e) => {
+  const el = e.target;
+  if (el.id === "use-subagent") { local.subagent = el.checked; commit(); }
+  else if (el.name === "theme") {
+    document.documentElement.dataset.theme = el.value; render();
+    fetch(withToken("/theme"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: el.value }) }).catch(() => {});
+  } else if (el.closest(".g-option") && byId(el.name)) pick(byId(el.name), el.value);
+});
+document.addEventListener("input", (e) => { const d = e.target.dataset; if (d.draft) { draft(d.q)[d.draft] = e.target.value; commit(); } });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  if (e.repeat && e.target.closest("button")) return e.preventDefault(); // a held key must not confirm the next step
+  if (!(e.metaKey || e.ctrlKey) || locked() || document.querySelector("dialog[open]")) return;
+  // The first press in a field stages its text, so a second press can send it.
+  const d = e.target.dataset;
+  e.preventDefault();
+  if (!(d.draft && stageField(d.q, d.draft))) send();
+});
+let ticking = false;
+addEventListener("scroll", () => {
+  if (ticking) return; ticking = true;
+  requestAnimationFrame(() => { ticking = false; findInView(); morph($("map"), mapHtml()); });
+}, { passive: true });
+// The question that you read now: the last one whose top is in the upper part of the window, else the first. Rows do not count.
+function findInView() {
+  const tops = qs().map((q) => $(q.id)).filter((el) => el && el.matches("section")).map((el) => [el.id, el.getBoundingClientRect().top]).sort((a, b) => a[1] - b[1]);
+  inView = (tops.filter(([, top]) => top < innerHeight * 0.4).pop() || tops[0] || [""])[0];
+}
+render();
+poll();
+</script>
+</body>
+</html>
