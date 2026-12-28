@@ -1,0 +1,17 @@
+{
+  "name": "grill-with-ui-development",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit && tsc --noEmit -p tests && biome check . ../../skills/grill-with-ui",
+    "format": "biome check --write . ../../skills/grill-with-ui",
+    "test": "bun test --timeout 30000",
+    "test:node": "node --test \"tests/*.test.ts\""
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@types/bun": "^1.5.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}

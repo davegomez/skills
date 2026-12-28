@@ -1,0 +1,10 @@
+{
+  // The tests also send wrong shapes on purpose, so they get a looser check than the skill.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "strict": false,
+    "noUncheckedIndexedAccess": false,
+    "noUnusedLocals": true
+  },
+  "include": ["*.ts"]
+}
