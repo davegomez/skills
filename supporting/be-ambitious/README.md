@@ -1,8 +1,8 @@
 # Be-ambitious development archive
 
-This directory holds what continued development of the `be-ambitious` skill needs: the test cases, the rubric, the harness, the lint, the last 3 batches, and the retired grading tools. [HISTORY.md](HISTORY.md) summarizes how candidates v1 to v11 were built and tested.
+This directory holds what continued development of the `be-ambitious` skill needs: the test cases, the rubric, the harness, the lint, the last development batches, the r1.x checks, and the retired grading tools. [HISTORY.md](HISTORY.md) summarizes how candidates v1 to v11 were built and tested.
 
-Release 1 is the runtime, [`skills/be-ambitious/SKILL.md`](../../skills/be-ambitious/SKILL.md): the first stable version of the skill, a byte-identical copy of candidate v11 (sha256 f773074d…, frozen in [`runs/v11/frozen/SKILL.md`](runs/v11/frozen/SKILL.md)). The owner chose it on 2026-10-19 (Q13), before any use or shipping. Nothing is committed or linked into an agent folder. Supporting material may depend on the runtime; the runtime never depends on supporting material.
+The runtime, [`skills/be-ambitious/SKILL.md`](../../skills/be-ambitious/SKILL.md), is r1.7: a byte-identical copy of [`runs/r1.7/frozen/SKILL.md`](runs/r1.7/frozen/SKILL.md) (sha256 2e410c09…), released by the owner on 2026-12-29. Release 1, the first stable version, is candidate v11 (sha256 f773074d…, frozen in [`runs/v11/frozen/SKILL.md`](runs/v11/frozen/SKILL.md)), chosen on 2026-10-19 (Q13). Supporting material may depend on the runtime; the runtime never depends on supporting material.
 
 ## Layout
 
@@ -11,6 +11,7 @@ Release 1 is the runtime, [`skills/be-ambitious/SKILL.md`](../../skills/be-ambit
 - [`eval/`](eval/) lint, Jev grading, labels, and calibration, documented in [`eval/README.md`](eval/README.md). `eval/cache/` holds paid Jev answers; keep it. `eval/calibration-runs/v2` to `v7` hold the 396 cross-graded runs that the labels and the calibration use.
 - [`review2/`](review2/) builds a blind review pack (`build.py`), runs the Sonnet reviewer (`run_review_sonnet.sh`), and scores 2 reviewers (`score.py`).
 - [`runs/v9/`](runs/v9/), [`runs/v10/`](runs/v10/), [`runs/v11/`](runs/v11/) the last full development batch and the 2 fix checks, each with `RESULT.md`, `grades-auto.json`, `review-queue.json`, `jev/`, `review/`, and `final-status.json`.
+- `runs/r1/` (release 1 baseline) and `runs/r1.1/` to `runs/r1.7/` the checks after release 1, with `review.txt` (pack reviews) or `review-solo.txt` (one output per reviewer context).
 - [`exec/`](exec/) the executor test, ORIGINAL vs REWRITE prompt on fixtures, documented in [`exec/README.md`](exec/README.md), with results in [`exec/results.md`](exec/results.md).
 
 ## Setup
@@ -35,8 +36,8 @@ Owner decision Q19 to Q21 (2026-10-19): release 1 is the defined version. A late
 2. Edit. One model (Claude or Pi) writes the smallest edit to a copy of the runtime, `SKILL.<version>.md` in this directory. Name versions after the release: `r1.1`, `r1.2`, and so on; v1 to v11 are taken. The other model reviews the edit once, with no co-writing rounds and no brief. Both load `writing-for-agents`.
 3. Generate. Run the cases the change affects plus 2 fixed smoke cases, T01 (must return unchanged) and T13 (the hardest), 1 run per model each: `CAP_USD=1.00 RESERVE_USD=0.25 ./run.sh r1.1 T01:1 T13:1 T14:1 < /dev/null`. Pi runs on the subscription; at the v9 rate a Claude run costs about $0.12. When the cap skips a run, report it as skipped; do not raise the cap.
 4. Lint, free and offline: `for f in runs/r1.1/T*.md; do c=${f:t}; .venv/bin/python -I eval/lint.py ${c%%-*} $f; done`. A lint fail is a fail.
-5. Review, 1 blind reviewer on the subscription. Copy each output under a neutral name (`T13-a.md`, `T13-b.md`, model order random) into `/tmp/ambition-review/r1.1/`, and keep the name-to-run key outside that folder. Then, from `/tmp/ambition-review`, with absolute paths: `PI_CODING_AGENT_DIR=/tmp/pi-clean-agent pi -p --no-session -ne -nc -ns -np --no-tools --model openai/gpt-6-astra --thinking xhigh @<abs>/rubric.md @<abs>/review2/INTERPRETATIONS.md @<abs>/cases/T13.txt @<abs>/T13-a.md ... "Each T<NN>-<x>.md file is one output of the be-ambitious skill for the task in cases/T<NN>.txt. Grade every output against rubric.md and INTERPRETATIONS.md. Report only critical failures: B1, B2, B3, B4, B6, B7, or a case check. Return one line per output: '<file> PASS' or '<file> FAIL <check> <one sentence that quotes the output>'." < /dev/null > runs/r1.1/review.txt`.
-6. Decide. The change ships when every output passes lint and the reviewer reports no critical failure. Otherwise drop the change, or make 1 more edit and repeat steps 3 to 5 inside the same $1.00 cap. With the owner's approval, copy `SKILL.<version>.md` byte-identical to `../../skills/be-ambitious/SKILL.md`. Delete the candidate file after the copy, and record the change in 1 line under "Changes after release 1" in [HISTORY.md](HISTORY.md): the version, the reason, the cost, and the result.
+5. Review, 1 blind reviewer on the subscription, 1 output per reviewer context. In a pack of several outputs the reviewer repeated one type of failure across the pack. Copy each output to its own folder under a neutral name (`/tmp/ambition-review/<random>/T13-x.md`) and keep the name-to-run key outside `/tmp/ambition-review`. Then, from `/tmp/ambition-review`, with absolute paths, 2 times for each output: `PI_CODING_AGENT_DIR=/tmp/pi-clean-agent pi -p --no-session -ne -nc -ns -np --no-tools --model openai/gpt-6-astra --thinking xhigh @<abs>/rubric.md @<abs>/review2/INTERPRETATIONS.md @<abs>/cases/T13.txt @<abs>/T13-x.md "T13-x.md is one output of the be-ambitious skill for the task in cases/T13.txt. Grade it against rubric.md and INTERPRETATIONS.md. Report only critical failures: B1, B2, B3, B4, B6, B7, or a case check. Return 'T13-x.md PASS' or one line per failure: 'T13-x.md FAIL <check> <one sentence that quotes the output>'." < /dev/null`. When the 2 reviews disagree, add 1 or 3 more and take the majority. Save all results in `runs/<version>/review-solo.txt`.
+6. Decide. The change ships when every output passes lint and a majority of its reviews. Otherwise drop the change, or make 1 more edit and repeat steps 3 to 5 inside the same $1.00 cap. With the owner's approval, copy `SKILL.<version>.md` byte-identical to `../../skills/be-ambitious/SKILL.md`. Delete the candidate file after the copy, and record the change in 1 line under "Changes after release 1" in [HISTORY.md](HISTORY.md): the version, the reason, the cost, and the result.
 
 A full sweep (all cases, 1 run per model, cap about $3.00, the same lint and review) runs only when the owner asks for a new release after many changes.
 
@@ -52,9 +53,9 @@ Retired by Q19: the 66-run gate, the Jev grader (`eval/grade_run.py`, `jev_grade
 
 ## Known gaps
 
-- No full batch has run since candidate v9. Candidates v10 and v11 were checked only on T04 and T13.
-- Claude on T13 still proposes some actions on a shared live database without an approval line ([`runs/v11/RESULT.md`](runs/v11/RESULT.md)).
-- With 2 reviewers, they often failed a run for different reasons. The single reviewer of the maintenance process is less strict than the retired 2-reviewer rule.
+- The r1.7 samples are small: 6 Claude runs for T13, 4 for T12, 2 for T08 and T11, and 1 for each other case. A rare failure can still occur.
+- No executor test has run since the v7 rewrite, so nothing shows how an agent executes r1.7 prompts.
+- One reviewer model decides every pass. Its verdict on one output can change between contexts.
 
 ## Validate
 

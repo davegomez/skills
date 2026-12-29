@@ -80,4 +80,6 @@ By owner decision, with no backup: candidates v1 to v10 (`SKILL.v*.md`), the rou
 
 ## Changes after release 1
 
-None yet. One line per shipped change: version, reason, cost, result.
+One line per shipped change: version, reason, cost, result.
+
+- r1.7 (2026-12-29, sha256 2e410c09): prompts name methods and leave the procedure to the executor, add no repeated checks, and say when to stop; the judge gives comparison conditions with values, workload size included, and does not decide on assumed goals; fault tests run only on a non-production copy; fixed-method repairs cover only rules whose breach changes the judged result. Reason: Anthropic's guidance on unhobbling agent harnesses, then failures found in T11, T12, and T13. Cost: $10.51 of Claude runs over candidates r1.1 to r1.7 and a release 1 baseline, above the $1.00 cap with the owner's approval. Result: all 47 outputs of r1.7 (T01 to T13) passed lint, and 46 passed a majority of 2 to 5 solo blind reviews; the exception, `T12-claude-2`, failed only on the check that Q22 now accepts. r1.6 was dropped because its fixed-method edit made Pi return T12 unchanged in 3 of 5 runs. No executor test ran.
