@@ -1,6 +1,6 @@
 // End-to-end check of the page against a real `serve`. Needs Playwright with Chromium:
-//   PLAYWRIGHT_PKG=/path/to/node_modules/@playwright/test/index.mjs bun supporting/grill-with-ui/tests/page.e2e.ts
-// or, with @playwright/test installed next to this repo, the same command without PLAYWRIGHT_PKG.
+//   bun supporting/grill-with-ui/tests/page.e2e.ts
+// Set PLAYWRIGHT_PKG to another installation's index.mjs to override the local package.
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -9,7 +9,16 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const { chromium } = await import(
+import type { Locator, Route } from '@playwright/test';
+import type {
+  Action,
+  QuestionData,
+  Send,
+  State,
+} from '../../../skills/grill-with-ui/lib/types.ts';
+import type { Theme } from '../../../skills/grill-with-ui/page/ui.ts';
+
+const { chromium }: typeof import('@playwright/test') = await import(
   process.env.PLAYWRIGHT_PKG || '@playwright/test'
 );
 const here = dirname(fileURLToPath(import.meta.url));
@@ -39,9 +48,9 @@ const { session } = JSON.parse(
   ),
 );
 const stateFile = join(session, 'state.json');
-const base = JSON.parse(readFileSync(stateFile, 'utf8'));
+const base: State = JSON.parse(readFileSync(stateFile, 'utf8'));
 const now = new Date().toISOString();
-const fixture = () => ({
+const fixture = (): State => ({
   ...base,
   agent: { status: 'waiting', since: now, handled: 0 },
   terms: [
@@ -117,7 +126,8 @@ const fixture = () => ({
     },
   ],
 });
-const writeState = (s) => writeFileSync(stateFile, JSON.stringify(s, null, 2));
+const writeState = (s: State) =>
+  writeFileSync(stateFile, JSON.stringify(s, null, 2));
 writeState(fixture());
 
 function startServe() {
@@ -131,8 +141,8 @@ function startServe() {
   );
   process.on('exit', () => child.kill()); // also when a check throws outside the main flow
   let buf = '';
-  const lines = [];
-  const waiters = [];
+  const lines: string[] = [];
+  const waiters: (() => void)[] = [];
   child.stdout.on('data', (d) => {
     buf += d;
     for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
@@ -147,7 +157,7 @@ function startServe() {
       c();
     });
   const stop = () =>
-    new Promise<any>((res) => {
+    new Promise<number | null>((res) => {
       if (child.exitCode !== null) return res(0);
       child.on('exit', res);
       child.kill();
@@ -162,40 +172,40 @@ const browser = await chromium.launch({
   executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
 });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-const errors = [];
+const errors: string[] = [];
 page.on('console', (m) => {
   if (m.type() === 'error') errors.push(m.text());
 });
 page.on('pageerror', (e) => errors.push(String(e)));
-const results = [];
-const check = (name, ok, extra = '') => {
+const results: { name: string; ok: boolean; extra: string }[] = [];
+const check = (name: string, ok: boolean, extra = '') => {
   results.push({ name, ok, extra });
   if (!ok) console.log('FAIL', name, extra);
 };
 const evidence = process.env.GRILL_EVIDENCE_DIR;
 if (evidence) mkdirSync(evidence, { recursive: true });
-const capture = async (name) => {
+const capture = async (name: string) => {
   if (evidence)
     await page.screenshot({ path: join(evidence, name), fullPage: true });
 };
 
 const act = (name: string, q?: string) =>
   page.locator(`#page [data-act="${name}"]${q ? `[data-q="${q}"]` : ''}`);
-const bar = (name) =>
+const bar = (name: string) =>
   page.locator(`:is(#head, #bar) [data-act="${name}"]:visible`);
 const talk = page.locator('#talk');
-const item = (q) => page.locator(`#list a[href="#${q}"]`);
+const item = (q: string) => page.locator(`#list a[href="#${q}"]`);
 /** Selects a question in the list. The page shows 1 question at a time. */
-const go = async (q) => {
+const go = async (q: string) => {
   await item(q).click();
   await section(q).waitFor();
 };
-const section = (q) => page.locator(`#${q}`);
+const section = (q: string) => page.locator(`#${q}`);
 const status = () => page.locator('#bar .g-bar-status p').first().textContent();
 const detail = () =>
   page.locator('#bar .g-bar-status p + p > span:last-child').textContent();
 const sendLabel = () => bar('send').textContent();
-const waitStatus = (text) =>
+const waitStatus = (text: string) =>
   page.waitForFunction(
     (t) => document.querySelector('#bar .g-bar-status').textContent.includes(t),
     text,
@@ -207,21 +217,22 @@ const order = () =>
   page
     .locator('#list a')
     .evaluateAll((e: HTMLAnchorElement[]) => e.map((x) => x.hash.slice(1)));
-const option = (q, k) => page.locator(`#${q}-${k}`);
-const optionState = (q, k) =>
+const option = (q: string, k: string) => page.locator(`#${q}-${k}`);
+const optionState = (q: string, k: string) =>
   section(q)
     .locator('.g-option', { has: page.locator(`#${q}-${k}`) })
     .getAttribute('data-state');
-const events = () =>
+const events = (): Send[] =>
   readFileSync(join(session, 'events.jsonl'), 'utf8')
     .split('\n')
     .filter(Boolean)
     .map((l) => JSON.parse(l));
-const lastActions = async (n) => {
+const lastActions = async (n: number) => {
   for (let i = 0; i < 100 && !(events().length >= n); i++) await sleep(50);
   return events()[n - 1];
 };
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const same = (a: unknown, b: unknown) =>
+  JSON.stringify(a) === JSON.stringify(b);
 // Safari does not focus a button that you click, so a check of the focus uses the keyboard.
 const focused = () =>
   page.evaluate(() => {
@@ -229,15 +240,15 @@ const focused = () =>
     return a.id || a.dataset.act || a.tagName;
   });
 const at = () => new Date().toISOString();
-const has = async (locator, text) =>
+const has = async (locator: Locator, text: string) =>
   (await locator.textContent()).includes(text);
-const setState = async (s, ready?: () => unknown) => {
+const setState = async (s: State, ready?: () => unknown) => {
   writeState(s);
   if (ready) await page.waitForFunction(ready, null, { timeout: 6000 });
 };
 writeFileSync(join(session, 'events.jsonl'), '');
 
-let s;
+let s: State;
 try {
   // ---- first load: an old session with no levels, axes or ratings ----
   // ---- the list follows the current question on a low window ----
@@ -471,7 +482,7 @@ try {
           .reduce((n, v) => n + Number(v), 0) < 384,
     );
   /** Clicks the toggle until it shows this theme. */
-  const theme = async (wanted) => {
+  const theme = async (wanted: Theme) => {
     let clicks = 0;
     const now = () =>
       page.evaluate(() => document.documentElement.dataset.theme);
@@ -540,7 +551,7 @@ try {
       same(
         await section('q1')
           .locator('.g-lead a')
-          .evaluateAll((e) =>
+          .evaluateAll((e: HTMLAnchorElement[]) =>
             e.map((x) => `${x.getAttribute('href')} ${x.target}`),
           ),
         ['https://example.com/guide _blank'],
@@ -691,7 +702,7 @@ try {
 
   // ---- an update from the agent keeps the caret, the selection and the scroll position ----
   await page.locator('#q3-thread').fill('I write this now');
-  await page.locator('#q3-thread').evaluate((e) => {
+  await page.locator('#q3-thread').evaluate((e: HTMLTextAreaElement) => {
     e.setSelectionRange(2, 7);
     e.dataset.probe = '1';
   });
@@ -933,7 +944,7 @@ try {
       (await bar('visual').textContent()) === 'Drawing' &&
       (await bar('visual').isDisabled()),
   );
-  const visualRequests = [];
+  const visualRequests: string[] = [];
   page.on('request', (r) => {
     if (r.url().includes('/visual'))
       visualRequests.push(new URL(r.url()).search);
@@ -1099,7 +1110,7 @@ try {
       (await sendLabel()) === 'Send 1 to Agent',
   );
   await capture('typed.png');
-  const reject = (route) =>
+  const reject = (route: Route) =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -1221,8 +1232,7 @@ try {
   );
 
   // ---- levels, ratings and the recommended answer ----
-  const R = (ux, correct, risk, cost) => ({ ux, correct, risk, cost });
-  const lq = (id, extra) => ({
+  const lq = (id: string, extra: Partial<QuestionData>): QuestionData => ({
     id,
     round: 5,
     deps: [],
@@ -1234,7 +1244,7 @@ try {
       {
         k: 'A',
         text: '**Alpha.** The rest.',
-        ratings: R('good', 'mixed', 'poor', 'na'),
+        ratings: { ux: 'good', correct: 'mixed', risk: 'poor', cost: 'na' },
       },
       { k: 'B', text: 'Beta' },
     ],
@@ -1609,7 +1619,7 @@ try {
       args: [`--host-resolver-rules=MAP grill-e2e.local ${lanIp.address}`],
     });
     try {
-      const line = await new Promise<any>((resolve) => {
+      const line = await new Promise<string>((resolve) => {
         let out = '';
         child.stdout.on('data', (d) => {
           out += d;
@@ -1620,8 +1630,8 @@ try {
       const home = new URL(JSON.parse(line).lanUrl);
       home.hostname = 'grill-e2e.local';
       const lp = await lanBrowser.newPage();
-      const seen = [];
-      const refused = [];
+      const seen: URL[] = [];
+      const refused: string[] = [];
       lp.on('request', (r) => {
         if (r.url().startsWith(home.origin)) seen.push(new URL(r.url()));
       });
@@ -1651,7 +1661,7 @@ try {
           same(
             JSON.parse(
               readFileSync(join(lanSession, 'events.jsonl'), 'utf8'),
-            ).actions.map((a) => a.type),
+            ).actions.map((a: Action) => a.type),
             ['answer', 'thread'],
           ),
       );
