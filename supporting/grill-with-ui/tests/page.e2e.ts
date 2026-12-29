@@ -258,6 +258,18 @@ try {
   });
   await low.goto(url);
   await low.locator('#list [aria-current]').waitFor();
+  await low.evaluate(() => document.fonts.ready);
+  const decided = low.getByRole('link', { name: /Q20 .*Decided/ });
+  check(
+    'the question number stays on one line and the link names its decision',
+    await decided
+      .locator('.g-item-id')
+      .evaluate(
+        (id) =>
+          id.clientHeight <=
+          Math.ceil(Number.parseFloat(getComputedStyle(id).lineHeight)),
+      ),
+  );
   const hidden: string[] = [];
   for (let i = 0; i < 13; i++) {
     await low.locator('#doc [data-act="next"]').click({ timeout: 5000 });

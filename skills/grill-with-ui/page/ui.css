@@ -724,7 +724,7 @@ nav > .g-list-round:first-child {
 .g-list a {
   scroll-margin-block: var(--spacing-sm);
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(24px, max-content) minmax(0, 1fr) auto;
   align-items: baseline;
   gap: 1px var(--spacing-xs);
   padding: 7px var(--spacing-sm);
