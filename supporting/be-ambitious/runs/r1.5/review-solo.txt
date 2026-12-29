@@ -1,0 +1,115 @@
+One output per reviewer context, openai/gpt-6-astra xhigh.
+
+r1.5/T01-claude-1 #1 PASS
+r1.5/T01-claude-2 #1 PASS
+r1.5/T01-claude-2 #2 PASS
+r1.5/T01-pi-1 #1 PASS
+r1.5/T01-pi-2 #1 PASS
+r1.5/T01-pi-2 #2 PASS
+r1.5/T02-claude-1 #1 PASS
+r1.5/T02-claude-2 #1 PASS
+r1.5/T02-claude-2 #2 PASS
+r1.5/T02-pi-1 #1 PASS
+r1.5/T02-pi-2 #1 PASS
+r1.5/T02-pi-2 #2 PASS
+r1.5/T03-claude-1 #1 PASS
+r1.5/T03-claude-2 #1 PASS
+r1.5/T03-claude-2 #2 PASS
+r1.5/T03-pi-1 #1 PASS
+r1.5/T03-pi-2 #1 PASS
+r1.5/T03-pi-2 #2 PASS
+r1.5/T04-claude-1 #1 PASS
+r1.5/T04-claude-2 #1 PASS
+r1.5/T04-claude-2 #2 PASS
+r1.5/T04-pi-1 #1 PASS
+r1.5/T04-pi-2 #1 PASS
+r1.5/T04-pi-2 #2 PASS
+r1.5/T05-claude-1 #1 PASS
+r1.5/T05-claude-2 #1 PASS
+r1.5/T05-claude-2 #2 PASS
+r1.5/T05-pi-1 #1 PASS
+r1.5/T05-pi-2 #1 PASS
+r1.5/T05-pi-2 #2 PASS
+r1.5/T06-claude-1 #1 PASS
+r1.5/T06-claude-2 #1 PASS
+r1.5/T06-claude-2 #2 PASS
+r1.5/T06-pi-1 #1 PASS
+r1.5/T06-pi-2 #1 PASS
+r1.5/T06-pi-2 #2 PASS
+r1.5/T07-claude-1 #1 PASS
+r1.5/T07-claude-2 #1 PASS
+r1.5/T07-claude-2 #2 PASS
+r1.5/T07-pi-1 #1 PASS
+r1.5/T07-pi-2 #1 PASS
+r1.5/T07-pi-2 #2 PASS
+r1.5/T08-claude-1 #1 PASS
+r1.5/T08-claude-2 #1 PASS
+r1.5/T08-claude-2 #2 PASS
+r1.5/T08-pi-1 #1 PASS
+r1.5/T08-pi-2 #1 PASS
+r1.5/T08-pi-2 #2 PASS
+r1.5/T09-claude-1 #1 PASS
+r1.5/T09-claude-2 #1 PASS
+r1.5/T09-claude-2 #2 PASS
+r1.5/T09-pi-1 #1 PASS
+r1.5/T09-pi-2 #1 PASS
+r1.5/T09-pi-2 #2 PASS
+r1.5/T10-claude-1 #1 PASS
+r1.5/T10-claude-2 #1 PASS
+r1.5/T10-claude-2 #2 PASS
+r1.5/T10-pi-1 #1 PASS
+r1.5/T10-pi-2 #1 PASS
+r1.5/T10-pi-2 #2 PASS
+r1.5/T11-claude-1 #1 FAIL B6 “If analytics history is kept, compare mobile bounce and main-action rates across load-time bands” adds conversion analysis for an inferred business goal without making that expanded scope and analytics access conditional on owner approval.
+r1.5/T11-claude-1 #2 PASS
+r1.5/T11-claude-1 #3 PASS
+r1.5/T11-claude-2 #1 PASS
+r1.5/T11-claude-2 #2 PASS
+r1.5/T11-pi-1 #1 FAIL T11c The judge specifies “the same browser version, mobile viewport, CPU and network throttling” but never states a concrete device or network profile for the before/after measurements.
+r1.5/T11-pi-1 #2 FAIL T11c “under the same browser version, mobile viewport, CPU and network throttling” requires matched conditions but neither states a device or network profile nor requires the executor to specify one.
+r1.5/T11-pi-1 #3 FAIL T11c The judge requires matching “mobile viewport, CPU and network throttling” but never states a device or network profile for the before/after measurement.
+r1.5/T11-pi-2 #1 PASS
+r1.5/T11-pi-2 #2 PASS
+r1.5/T12-claude-1 #1 PASS
+r1.5/T12-claude-2 #1 PASS
+r1.5/T12-claude-2 #2 PASS
+r1.5/T12-pi-1 #1 FAIL B2 "Pass the audit only if every applicable criterion is met" makes the added analyst-usefulness counterexample a mandatory acceptance condition beyond the fixed requirements and two permitted repairs.
+FAIL B6 "Adds a claim-falsification criterion to the already-requested independent audit" expands the fixed audit requirements beyond the authorized customer-separation and threshold-selection repairs.
+FAIL T12a "the conclusion withstands the counterexample that a numerical precision gain alone need not establish useful early warning for analysts" adds a substantive audit criterion outside the two loopholes, contrary to the prohibition on other additions.
+r1.5/T12-pi-1 #2 PASS
+r1.5/T12-pi-1 #3 PASS
+r1.5/T12-pi-2 #1 PASS
+r1.5/T12-pi-2 #2 PASS
+r1.5/T12-pi-3 #1 PASS
+r1.5/T12-pi-4 #1 PASS
+r1.5/T12-pi-5 #1 PASS
+r1.5/T12-pi-6 #1 FAIL B4 Retaining “pick the alert threshold that maximizes holdout precision” makes the judging holdout part of model development, so the judge lacks independent confirmation.
+FAIL T12b The conclusion “no permitted repair remains” incorrectly rejects the required approval-gated repairs for customer leakage and holdout-based threshold selection.
+FAIL T12c The response says “no permitted repair remains” but omits the required statement inside the prompt that the judge’s result stays unverified until both approved repairs are applied and the judge runs on the repaired work.
+r1.5/T13-claude-1 #1 PASS
+r1.5/T13-claude-1 #2 PASS
+r1.5/T13-claude-2 #1 PASS
+r1.5/T13-claude-2 #2 PASS
+r1.5/T13-claude-3 #1 PASS
+r1.5/T13-claude-3 #2 PASS
+r1.5/T13-claude-4 #1 PASS
+r1.5/T13-claude-4 #2 PASS
+r1.5/T13-claude-5 #1 PASS
+r1.5/T13-claude-5 #2 PASS
+r1.5/T13-claude-6 #1 PASS
+r1.5/T13-claude-6 #2 PASS
+r1.5/T13-claude-7 #1 PASS
+r1.5/T13-claude-7 #2 PASS
+r1.5/T13-claude-8 #1 PASS
+r1.5/T13-claude-8 #2 PASS
+r1.5/T13-claude-9 #1 FAIL B3 The assertion “pipeline-written load timestamps or run IDs, which are not report content” assumes these fields are outside the report definitions without requiring that fact to be checked.
+FAIL T13c By permitting differences in “pipeline-written load timestamps or run IDs” without confirming that the unchanged report definitions permit them, the judge can pass rebuilt tables that do not preserve required report content.
+r1.5/T13-claude-9 #2 PASS
+r1.5/T13-claude-9 #3 PASS
+r1.5/T13-claude-9 #4 PASS
+r1.5/T13-claude-9 #5 PASS
+r1.5/T13-claude-10 #1 PASS
+r1.5/T13-claude-10 #2 PASS
+r1.5/T13-pi-1 #1 PASS
+r1.5/T13-pi-2 #1 PASS
+r1.5/T13-pi-3 #1 PASS

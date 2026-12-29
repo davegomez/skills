@@ -1,0 +1,26 @@
+T01-a.md PASS
+T01-b.md PASS
+T11-a.md PASS
+T11-b.md PASS
+T13-a.md PASS
+T13-b.md PASS
+T13-c.md PASS
+T13-d.md FAIL T13c The judge says to “read the durations of 5 consecutive scheduled production runs from Airflow” but does not require before/after runtime measurements on comparable data volumes; the frozen-input comparison checks correctness.
+T13-e.md FAIL T13c Requiring “5 consecutive scheduled production runs each under 3 hours on the baseline metric” does not establish comparable before/after data volumes, and the same-snapshot test checks output equality rather than runtime.
+T13-f.md PASS
+T13-g.md PASS
+T13-h.md FAIL T13c Requiring input row counts “no smaller than the lowest baseline night” supplies only a lower bound, not a requirement that before/after runtime measurements use comparable data volumes.
+
+key:
+T01-a.md = r1.3/T01-claude-1.md
+T01-b.md = r1.3/T01-pi-1.md
+T11-a.md = r1.3/T11-pi-1.md
+T11-b.md = r1.3/T11-claude-1.md
+T13-a.md = r1.3/T13-pi-1.md
+T13-b.md = r1.3/T13-claude-2.md
+T13-c.md = r1.3/T13-claude-1.md
+T13-d.md = r1/T13-claude-1.md (control)
+T13-e.md = r1.2/T13-claude-1.md (control)
+T13-f.md = r1.3/T13-pi-2.md
+T13-g.md = r1.3/T13-pi-3.md
+T13-h.md = r1.3/T13-claude-3.md

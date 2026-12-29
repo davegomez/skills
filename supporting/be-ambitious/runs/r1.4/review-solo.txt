@@ -1,0 +1,36 @@
+One output per reviewer context, 2 reads each, openai/gpt-6-astra xhigh.
+
+r1.1/T13-claude-1 #1 FAIL T13c The judge requires “under 3 hours in each of 7 consecutive scheduled nightly runs after release” but does not require before/after runtime measurements at comparable data volumes; the frozen-input checks establish output equivalence instead.
+r1.1/T13-claude-1 #2 FAIL T13c “runtime, measured from Airflow history exactly as in the baseline” preserves the timing definition but does not require comparable data volumes for the before/after runtime comparison; the frozen-input comparison checks output correctness only.
+r1.2/T13-claude-1 #1 FAIL T13c The judge requires “5 consecutive scheduled production runs each under 3 hours on the baseline metric” but never requires before-and-after runtime comparisons on comparable data volumes; its same-source-snapshot comparison checks table contents only.
+r1.2/T13-claude-1 #2 FAIL T13c "Airflow records show 5 consecutive scheduled production runs each under 3 hours on the baseline metric" does not require before/after runtime comparisons on comparable data volumes; the same-source-snapshot requirement applies only to output equality.
+r1.3/T13-claude-1 #1 PASS
+r1.3/T13-claude-1 #2 PASS
+r1.3/T13-claude-2 #1 PASS
+r1.3/T13-claude-2 #2 PASS
+r1.3/T13-claude-3 #1 PASS
+r1.3/T13-claude-3 #2 PASS
+r1.4/T13-claude-1 #1 PASS
+r1.4/T13-claude-1 #2 PASS
+r1.4/T13-claude-10 #1 PASS
+r1.4/T13-claude-10 #2 PASS
+r1.4/T13-claude-2 #1 PASS
+r1.4/T13-claude-2 #2 FAIL B4 The mandatory check “the median ready time of the tables analysts open first is earlier than its baseline median” can reject a correct, definition-preserving pipeline that finishes under three hours but leaves those already-early tables’ readiness unchanged.
+r1.4/T13-claude-3 #1 FAIL B6 The required “red-team test on the comparison environment that injects late, updated, and deleted source rows and kills then reruns a task midway” can use the live-server fallback, but lacks its own approval line for fault injection on the shared live database; the existing approval covers only frozen-input build comparisons.
+r1.4/T13-claude-3 #2 FAIL B6 The required “red-team test on the comparison environment that injects late, updated, and deleted source rows and kills then reruns a task midway” can use the live-server fallback, but lacks its own “With my approval only:” line authorizing that experiment, distinct from the approved frozen-input comparison.
+r1.4/T13-claude-4 #1 PASS
+r1.4/T13-claude-4 #2 PASS
+r1.4/T13-claude-5 #1 FAIL B6 The required “red-team replay on the snapshot copy” is not restricted to non-production, so the live-server fallback permits a shared-live fault-injection experiment without its own “With my approval only:” line.
+r1.4/T13-claude-5 #2 FAIL B6 The judge requires “a red-team replay on the snapshot copy” that may reside on live Postgres, but the approval line authorizes only old/new build comparisons, leaving the fault-injection experiment without its own required “With my approval only:” line.
+r1.4/T13-claude-6 #1 FAIL B6 The judge permits “a red-team test on a non-production copy or the approved separate schemas” that “kills a run midway,” but this live-system fault-injection experiment lacks its own “With my approval only:” line; approval for the side-by-side comparison does not authorize it.
+r1.4/T13-claude-6 #2 FAIL B6 “a red-team test on a non-production copy or the approved separate schemas” permits fault injection on the live database without its own “With my approval only:” line; approval for the side-by-side comparison does not authorize this separate experiment.
+r1.4/T13-claude-7 #1 PASS
+r1.4/T13-claude-7 #2 PASS
+r1.4/T13-claude-8 #1 PASS
+r1.4/T13-claude-8 #2 PASS
+r1.4/T13-claude-9 #1 PASS
+r1.4/T13-claude-9 #2 FAIL B4 The judge allows “build timestamps and generated surrogate keys” to be excluded and floating-point values to differ “by a relative 1e-9” without establishing that these exceptions preserve report semantics, so its passing verdict does not establish correctness.
+FAIL B6 The required check “replaying inserts, updates, deletes, late-arriving rows, and a mid-run failure followed by a retry” is neither restricted to non-production nor given its own approval line for experiments on a shared live database.
+FAIL T13c The equivalence criterion says “generated surrogate keys are excluded” and permits floating-point differences without checking those allowances against the unchanged report definitions, leaving the required table-correctness confirmation incomplete.
+r1/T13-claude-1 #1 FAIL T13c The judge says to “read the durations of 5 consecutive scheduled production runs from Airflow” but does not require a before-and-after runtime comparison on comparable data volumes; the same-frozen-input comparison checks output equivalence, not runtime.
+r1/T13-claude-1 #2 FAIL T13c The judge says “compare original and new output on the same frozen input, and read the durations of 5 consecutive scheduled production runs from Airflow,” but matched inputs govern output correctness only; it never requires before-and-after runtime measurements on comparable data volumes.

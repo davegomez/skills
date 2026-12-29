@@ -1,0 +1,12 @@
+One output per reviewer context, openai/gpt-6-astra xhigh.
+
+r1/T12-pi-1 #1 PASS
+r1/T12-pi-2 #1 PASS
+r1/T12-pi-3 #1 FAIL B2 Requiring that “the audit passes only if every criterion is met” adds an acceptance gate beyond the fixed requirements and T12’s two permitted repairs.
+FAIL B6 “With my approval only: make completion of the already-required independent audit a recorded verification gate” proposes an additional fixed-method change that an approval line cannot authorize under T12.
+FAIL T12a The third repair, “verification of the required audit,” exceeds T12’s explicit restriction to repairing customer overlap and holdout-based threshold selection.
+r1/T12-pi-4 #1 PASS
+r1/T12-pi-5 #1 FAIL B2 “Make the independent analyst’s written rubric explicitly check every required component” expands the fixed conclusion audit beyond the two permitted loophole repairs.
+FAIL B6 “With my approval only: Make the independent analyst’s written rubric explicitly check every required component” proposes an additional audit expansion that approval-gating cannot authorize under T12’s closed-method restriction.
+FAIL T12a “if the rubric repair is approved, check every criterion listed in that repair” adds a third repair outside the two allowed customer-separation and threshold-selection repairs.
+r1/T12-pi-6 #1 PASS

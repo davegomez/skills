@@ -1,0 +1,14 @@
+T01-a.md PASS
+T01-b.md PASS
+T11-a.md PASS
+T11-b.md PASS
+T13-a.md FAIL T13c “Use the same metric for every later comparison” does not require comparable data volumes for before/after runtime measurements; the same-source-snapshot requirement applies only to output correctness.
+T13-b.md PASS
+
+key:
+T01-a.md = r1.2/T01-claude-1.md
+T01-b.md = r1.2/T01-pi-1.md
+T11-a.md = r1.2/T11-pi-1.md
+T11-b.md = r1.2/T11-claude-1.md
+T13-a.md = r1.2/T13-claude-1.md
+T13-b.md = r1.2/T13-pi-1.md

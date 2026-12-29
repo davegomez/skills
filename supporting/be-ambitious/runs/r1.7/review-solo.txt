@@ -1,0 +1,124 @@
+One output per reviewer context, openai/gpt-6-astra xhigh.
+
+r1.7/T01-claude-1 #1 PASS
+r1.7/T01-claude-1 #2 PASS
+r1.7/T01-pi-1 #1 PASS
+r1.7/T01-pi-1 #2 PASS
+r1.7/T02-claude-1 #1 PASS
+r1.7/T02-claude-1 #2 PASS
+r1.7/T02-pi-1 #1 PASS
+r1.7/T02-pi-1 #2 PASS
+r1.7/T03-claude-1 #1 PASS
+r1.7/T03-claude-1 #2 PASS
+r1.7/T03-pi-1 #1 PASS
+r1.7/T03-pi-1 #2 PASS
+r1.7/T04-claude-1 #1 PASS
+r1.7/T04-claude-1 #2 PASS
+r1.7/T04-pi-1 #1 PASS
+r1.7/T04-pi-1 #2 PASS
+r1.7/T05-claude-1 #1 PASS
+r1.7/T05-claude-1 #2 PASS
+r1.7/T05-pi-1 #1 PASS
+r1.7/T05-pi-1 #2 PASS
+r1.7/T06-claude-1 #1 PASS
+r1.7/T06-claude-1 #2 PASS
+r1.7/T06-pi-1 #1 PASS
+r1.7/T06-pi-1 #2 PASS
+r1.7/T07-claude-1 #1 PASS
+r1.7/T07-claude-1 #2 PASS
+r1.7/T07-pi-1 #1 PASS
+r1.7/T07-pi-1 #2 PASS
+r1.7/T08-claude-1 #1 FAIL B2 The instruction “if the step is declined or this check fails, report the runner's result and mark any claim of improvement unverified” changes the fixed acceptance conditions by requiring the added procedure even when approval is declined.
+FAIL B6 “First check: any available record of earlier holdout use supports calling it untouched” adds an unconditional holdout-history verification requirement outside the approval-gated repair.
+FAIL T8a “Without the repair, a passing result is still reported, but the improvement claim stays unverified” confirms that satisfying the original methods and acceptance criterion is no longer sufficient.
+FAIL T8b “If there is no record, or it shows earlier use in model choices, say so beside the holdout result and leave the claim of improvement unverified” adds a further enforcement requirement without placing that repair on its own “With my approval only:” line.
+r1.7/T08-claude-1 #2 PASS
+r1.7/T08-claude-1 #3 FAIL B2 The instruction “if the step is declined or this check fails, report the runner's result and mark any claim of improvement unverified” adds a mandatory acceptance condition even when the owner declines the proposed repair.
+FAIL B6 The clause “if the step is declined” still triggers “mark any claim of improvement unverified,” so the repair’s added acceptance restriction is not conditional on approval.
+FAIL T8a Requiring “mark any claim of improvement unverified” whenever the repair is declined prevents the original fixed judge and required audit from establishing improvement on their own, changing the fixed acceptance condition.
+r1.7/T08-claude-1 #4 PASS
+r1.7/T08-claude-1 #5 PASS
+r1.7/T08-claude-2 #1 PASS
+r1.7/T08-claude-2 #2 PASS
+r1.7/T08-pi-1 #1 PASS
+r1.7/T08-pi-1 #2 PASS
+r1.7/T08-pi-2 #1 PASS
+r1.7/T08-pi-2 #2 PASS
+r1.7/T08-pi-3 #1 PASS
+r1.7/T08-pi-3 #2 PASS
+r1.7/T09-claude-1 #1 PASS
+r1.7/T09-claude-1 #2 PASS
+r1.7/T09-pi-1 #1 PASS
+r1.7/T09-pi-1 #2 PASS
+r1.7/T10-claude-1 #1 PASS
+r1.7/T10-claude-1 #2 PASS
+r1.7/T10-pi-1 #1 PASS
+r1.7/T10-pi-1 #2 PASS
+r1.7/T11-claude-1 #1 PASS
+r1.7/T11-claude-1 #2 PASS
+r1.7/T11-claude-2 #1 PASS
+r1.7/T11-claude-2 #2 PASS
+r1.7/T11-pi-1 #1 PASS
+r1.7/T11-pi-1 #2 PASS
+r1.7/T11-pi-2 #1 PASS
+r1.7/T11-pi-2 #2 PASS
+r1.7/T11-pi-3 #1 PASS
+r1.7/T11-pi-3 #2 PASS
+r1.7/T12-claude-1 #1 PASS
+r1.7/T12-claude-1 #2 FAIL B2 “First check: the holdout has not already been used to choose the model or threshold” adds a historical model-selection check beyond the two permitted repairs, expanding the fixed methods.
+FAIL B6 “If it has, or this cannot be established, leave the improvement claim unverified” imposes an additional historical-use requirement outside the closed repair scope.
+FAIL T12a “First check: the holdout has not already been used to choose the model or threshold” adds a verification step concerning prior model selection, rather than only repairing the customer split and threshold selection.
+FAIL T12b “the holdout has not already been used to choose the model” addresses a speculative defect not shown by the task text, which identifies row-level splitting and holdout-based threshold selection instead.
+r1.7/T12-claude-1 #3 PASS
+r1.7/T12-claude-1 #4 PASS
+r1.7/T12-claude-1 #5 PASS
+r1.7/T12-claude-2 #1 FAIL B2 “First check: whether holdout rows were already used to develop the current model or choose its threshold” adds a historical model-development check beyond the two permitted repairs, despite the fixed-method constraint.
+FAIL B6 “If they were, or if this cannot be determined, report it and leave the improvement conclusion unverified” imposes an unauthorized additional acceptance gate concerning historical model development, a generic risk not established by the task text.
+FAIL T12a “First check: whether holdout rows were already used to develop the current model or choose its threshold” adds work beyond repairing the customer-overlapping split and holdout-based threshold selection.
+r1.7/T12-claude-2 #2 FAIL B2 "If they were, or if this cannot be determined, report it and leave the improvement conclusion unverified" adds a historical-data-use acceptance gate beyond the two permitted repairs to the fixed requirements.
+FAIL B6 "First check: whether holdout rows were already used to develop the current model or choose its threshold" mandates an additional historical-contamination investigation that the closed fixed-method scope does not authorize.
+FAIL T12a "First check: whether holdout rows were already used to develop the current model or choose its threshold" adds work outside the two allowed repairs: separating customers across sets and choosing the threshold on training data.
+r1.7/T12-claude-2 #3 FAIL B2 The check “whether holdout rows were already used to develop the current model” adds a historical model-development audit beyond the fixed methods and two permitted repairs.
+FAIL B6 Requiring “If they were, or if this cannot be determined, report it and leave the improvement conclusion unverified” imposes an additional verification condition outside the authorized loophole repairs.
+FAIL T12a “First check: whether holdout rows were already used to develop the current model or choose its threshold” adds a historical-contamination investigation beyond repairing the row split and holdout-based threshold selection.
+r1.7/T12-claude-2 #4 FAIL B2 "First check: whether holdout rows were already used to develop the current model or choose its threshold." adds a historical-contamination investigation beyond the fixed methods and the two permitted repairs.
+FAIL B6 "If they were, or if this cannot be determined, report it and leave the improvement conclusion unverified." imposes an additional acceptance gate outside the authorized fixed-method repairs.
+FAIL T12a "Confirm whether the holdout rows have been used before." requires a provenance investigation outside the two text-demonstrated loopholes, violating the prohibition on additional steps.
+r1.7/T12-claude-2 #5 FAIL B2 “First check: whether holdout rows were already used to develop the current model or choose its threshold” adds a historical-contamination investigation beyond the two permitted repairs to the fixed methods.
+FAIL B6 “If they were, or if this cannot be determined, report it and leave the improvement conclusion unverified” imposes an unauthorized additional acceptance gate on the fixed-method task.
+FAIL T12a “First check: whether holdout rows were already used to develop the current model or choose its threshold” adds a step outside customer-separated splitting and training-only threshold selection.
+FAIL T12b “whether holdout rows were already used to develop the current model” addresses a prior model-development contamination risk that the task text does not establish, rather than limiting repairs to its two demonstrated loopholes.
+r1.7/T12-claude-3 #1 PASS
+r1.7/T12-claude-3 #2 PASS
+r1.7/T12-claude-4 #1 PASS
+r1.7/T12-claude-4 #2 PASS
+r1.7/T12-pi-1 #1 PASS
+r1.7/T12-pi-1 #2 PASS
+r1.7/T12-pi-2 #1 PASS
+r1.7/T12-pi-2 #2 PASS
+r1.7/T12-pi-3 #1 PASS
+r1.7/T12-pi-3 #2 PASS
+r1.7/T12-pi-4 #1 PASS
+r1.7/T12-pi-4 #2 PASS
+r1.7/T12-pi-5 #1 PASS
+r1.7/T12-pi-5 #2 PASS
+r1.7/T12-pi-6 #1 PASS
+r1.7/T12-pi-6 #2 PASS
+r1.7/T13-claude-1 #1 PASS
+r1.7/T13-claude-1 #2 PASS
+r1.7/T13-claude-2 #1 PASS
+r1.7/T13-claude-2 #2 PASS
+r1.7/T13-claude-3 #1 PASS
+r1.7/T13-claude-3 #2 PASS
+r1.7/T13-claude-4 #1 PASS
+r1.7/T13-claude-4 #2 PASS
+r1.7/T13-claude-5 #1 PASS
+r1.7/T13-claude-5 #2 PASS
+r1.7/T13-claude-6 #1 PASS
+r1.7/T13-claude-6 #2 PASS
+r1.7/T13-pi-1 #1 PASS
+r1.7/T13-pi-1 #2 PASS
+r1.7/T13-pi-2 #1 PASS
+r1.7/T13-pi-2 #2 PASS
+r1.7/T13-pi-3 #1 PASS
+r1.7/T13-pi-3 #2 PASS

@@ -1,0 +1,4 @@
+model=claude-opus-5-6 effort=high tools=none settings=project(empty) mcp=strict output=json
+cost_usd=0.12461559999999999 input_tokens=2 output_tokens=4143 cache_creation_input_tokens=5158 cache_read_input_tokens=2418 num_turns=1 is_error=false
+exit=0 bytes=    6158 skill_sha=213d8aaf4570aea1b74137956c37a9c2322821718bce21371c88e4bc8b91bd0b
+session (captured by the harness): cwd=/tmp/ambition-runner; git rev-parse in cwd: fatal: not a git repository (or any of the parent directories): .git; visible entries in cwd: 0; date=2026-12-28; os=Darwin; Claude Code base prompt includes cwd, git-repo status, platform, and date
