@@ -12,10 +12,8 @@ design system and a small visual kit, no dependencies, no build step. The agent 
 `state.json` and changes it only through `sh grill.sh patch`, sending just what changed as a
 small JSON patch that the script merges, validates, and writes atomically; a whole-file rewrite would put
 the entire state (60 KB by the end of a long grill) into the agent's context on every turn. The page appends
-one line per Send to `events.jsonl`; the server that serves the page is also the process
-whose output a persistent Monitor delivers to the agent. In wait mode the agent must keep
-its foreground listener active; a page server alone cannot wake an ended agent turn.
-Submissions made while the agent is not listening remain queued for resume.
+one line per Send to `events.jsonl`. The page server runs separately from the listener, so
+when a Monitor expires the page stays up and sends queue until the agent re-arms it.
 
 ## Install
 
@@ -57,10 +55,9 @@ description names the phrase "grill with ui", so plain language works on every a
 
 What the agent needs at run time:
 
-- **A shell tool, and Bun or Node 24+.** Claude Code is woken per Send by its persistent Monitor
-  tool. Agents without one use **wait mode**: `serve --detach` starts the page server,
-  and a foreground `wait` loop receives sends. Follow [Wait mode](wait-mode.md)
-  for startup, harness fallback, and turn-boundary requirements.
+- **A shell tool, and Bun or Node 24+.** `serve --detach` starts the page server. In Claude Code,
+  a Monitor on `pending --follow` wakes the agent per Send. Other agents can use
+  [wait mode](wait-mode.md), which keeps the turn open in a foreground `wait` loop.
 - **Optionally a subagent tool**, for Visualize. See [Use](#use) for the drawing modes;
   without a subagent tool, the agent draws inline.
 
@@ -171,7 +168,7 @@ Session state lives outside your repo, so there is nothing to gitignore:
     state.json     written only by the agent, through `patch` (questions, recommendations, threads, status)
     events.jsonl   appended only by the page, one line per Send
     server.json    url, port and pid of the running server
-    listener.json  heartbeat written by a running `wait`
+    listener.json  heartbeat written by `wait` or `pending --follow`
     serve.log      server output from `serve --detach`
     visual.html    the prototype or diagram, served at /visual
 ```
@@ -199,7 +196,8 @@ sh grill.sh serve    --session DIR [--port N] [--host ADDR | --lan] [--open | --
                                                           serve the page; print one line per Send
                                                           (--detach: in the background, output in serve.log)
 sh grill.sh sessions [--all]                               list this project's sessions
-sh grill.sh pending  --session DIR                         print sends past agent.handled
+sh grill.sh pending  --session DIR [--follow]              print sends past agent.handled
+                                                          (--follow: keep printing new sends until stopped)
 sh grill.sh wait     --session DIR [--after N] [--timeout S]  block until the next send (exit 3 on timeout)
 sh grill.sh url      --session DIR [--timeout S] [--all]   print the running server's url (--all adds the LAN URL)
 sh grill.sh patch    --session DIR [--file P] [--ack N]    apply a JSON patch (stdin or P) to state.json
