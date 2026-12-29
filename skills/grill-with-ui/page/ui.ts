@@ -804,7 +804,7 @@ export const Panel = ({ id, title, children = [], open }: PanelProps) =>
     'dialog',
     { class: 'g-panel', id, open, 'aria-labelledby': `${id}-title` },
     h(
-      'header',
+      'div',
       { class: 'g-between' },
       h('h2', { id: `${id}-title` }, esc(title)),
       TextLink({ label: 'Close', about: title, data: { act: 'close' } }),

@@ -1393,8 +1393,9 @@ try {
   );
   await act('questions').click();
   check(
-    'the switch opens the list',
-    await has(page.locator('#questions'), 'Levelled q13'),
+    'the switch opens the list without a second banner landmark',
+    (await has(page.locator('#questions'), 'Levelled q13')) &&
+      (await page.locator('#questions').getByRole('banner').count()) === 0,
   );
   await capture('questions.png');
   await page.locator('#questions a[href="#q13"]').click();
