@@ -572,11 +572,17 @@ export function Discussion({
   older,
   composer,
 }: DiscussionProps) {
+  const titleId = `${id}-discussion-title`;
   const thread = h(
     'div',
-    { class: 'g-thread' },
+    {
+      class: 'g-thread',
+      role: 'group',
+      'aria-labelledby': titleId,
+      tabindex: 0,
+    },
     before,
-    h('h2', { class: 'g-heading', id: `${id}-discussion-title` }, esc(title)),
+    h('h2', { class: 'g-heading', id: titleId }, esc(title)),
     older,
     messages.length
       ? h('ol', { class: 'g-messages' }, ...messages)

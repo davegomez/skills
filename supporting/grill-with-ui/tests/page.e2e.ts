@@ -1543,6 +1543,16 @@ try {
         .locator('#page [data-act]:not([data-act="questions"])')
         .count()) === 0,
   );
+  check(
+    'finished: keyboard users can focus the question and discussion to scroll',
+    await page.evaluate(() =>
+      ['#doc', '#talk .g-thread'].every((selector) => {
+        const panel = document.querySelector<HTMLElement>(selector)!;
+        panel.focus();
+        return panel.tabIndex === 0 && document.activeElement === panel;
+      }),
+    ),
+  );
   await bar('visual').click();
   check(
     'finished: the visual is final',

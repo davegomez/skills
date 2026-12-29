@@ -153,6 +153,9 @@ a,
   outline-offset: 2px;
   border-radius: var(--rounded-sm);
 }
+:is(.g-doc, .g-thread):focus-visible {
+  outline-offset: -2px;
+}
 [tabindex="-1"]:focus-visible {
   outline-offset: 5px;
 }
