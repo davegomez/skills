@@ -27,16 +27,19 @@ On a `finish` action, or when the user says finish in the terminal.
    - Otherwise it needs one reconciling draw under [`visualize.md`](visualize.md), in the mode
      the `finish` action's `subagent` gives. A draw already running lands first.
      An inline draw happens now, before step 3. For a background draw, do step 3 without the
-     visual, return to listening, and export when it lands.
+     visual, return to [listening](SKILL.md#listening), and resume step 3 when the draw lands.
 3. **Export and close.** Run
    `sh $SKILL/grill.sh export --session <session> --to <folder of the doc>/<slug>-visual.html`,
    where the doc is `<slug>-design.md`; it writes a file that stands alone. Patch
    `"finished": { "doc": "…", "visual": "…" }`. After a page Finish this is the send's closing
    patch, so it takes `--ack <seq>` and your part of the other actions. The page then shows its
    finished banner and locks staging. `finished` is replaced whole, so when you add
-   `visual` later, give `doc` again.
-4. **Stop the server** once no draw is running and the exports are done: stop the Monitor with
-   TaskStop, or see [`wait-mode.md`](wait-mode.md).
+   `visual` later, give `doc` again without repeating `--ack`.
+4. **Stop listening and serving** only once no draw is running and all exports are done.
+   Stop the active Monitor with TaskStop or end the wait loop. For a detached server, check that
+   `sh $SKILL/grill.sh url --session <session>` gives the startup URL and that `/listener` there
+   names this session. Stop the `pid` in `<session>/server.json` only if it matches the ready
+   line. For a managed shell, stop that session instead.
 5. Print the decisions, one line each (`Q3: each queue row counts its own retries`), then what was
    deferred, then the paths of the doc, the visual, the glossary, and the ADRs you wrote. A skill
    that runs next, such as `to-spec`, reads this conversation and not the page. The grill is over.

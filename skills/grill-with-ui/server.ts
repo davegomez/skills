@@ -10,6 +10,7 @@ import { applyPatch, recordSends } from './lib/patch.ts';
 import { isAlive, type ServerInfo, serve } from './lib/serve.ts';
 import {
   die,
+  type Files,
   type Flags,
   filesOf,
   HOME,
@@ -144,35 +145,43 @@ function sessions(flags: Flags) {
   for (const row of rows) if (flags.all || !row.finished) print(row);
 }
 
-/** Prints the sends that the agent did not handle, for a resume. */
+/** Each new Monitor starts at the last acknowledgement, not the end of the log. */
 function pending(flags: Flags) {
   const files = sessionOf(flags);
-  const due = sendsAfter(files.events, handledOf(readJson<State>(files.state)));
+  const after = handledOf(readJson<State>(files.state));
+  if (flags.follow) return listen(files, after);
+  const due = sendsAfter(files.events, after);
   for (const { line } of due) process.stdout.write(`${line}\n`);
   const last = due.at(-1);
   if (last) beat(files, seqOf(last.send));
 }
 
 /** Waits for a send, for agents without a Monitor tool. Exit 0: it printed a send. Exit 3: no send came. */
-async function wait(flags: Flags) {
+function wait(flags: Flags) {
   const files = sessionOf(flags);
   // Without --after, a send that comes while this process starts counts as seen. So wait mode gives it.
   const after = textOf(flags.after)
     ? Number(flags.after)
     : lastSeq(files.events);
   const deadline = Date.now() + Number(textOf(flags.timeout) || 480) * 1000;
+  return listen(files, after, deadline);
+}
+
+/** `wait` stops at the first send or its deadline. `pending --follow` runs until stopped. */
+async function listen(files: Files, start: number, deadline?: number) {
+  let after = start;
   for (let nextBeat = 0; ; await sleep(250)) {
     if (Date.now() >= nextBeat) {
       beat(files);
       nextBeat = Date.now() + HEARTBEAT_MS;
     }
-    const next = sendsAfter(files.events, after)[0];
-    if (next) {
-      beat(files, seqOf(next.send));
-      process.stdout.write(`${next.line}\n`);
-      process.exit(0);
+    for (const { line, send } of sendsAfter(files.events, after)) {
+      after = seqOf(send);
+      beat(files, after);
+      process.stdout.write(`${line}\n`);
+      if (deadline !== undefined) return;
     }
-    if (Date.now() >= deadline) process.exit(3);
+    if (deadline !== undefined && Date.now() >= deadline) process.exit(3);
   }
 }
 

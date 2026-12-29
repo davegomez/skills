@@ -17,13 +17,18 @@ A session folder holds the grill:
 
 ## Listening
 
-How a Send reaches you depends on the tools you have:
+The page server runs separately from the listener. Keep one listener per session:
 
-- **Persistent Monitor**, whose events wake you after a turn has ended: to return to
-  listening, end the turn.
-- **Wait mode**, for every other harness: nothing wakes a finished turn, so the turn stays
-  open for the whole grill. Read [`wait-mode.md`](wait-mode.md) before Start step 4; to return
-  to listening, go back to its `wait` loop.
+- **Monitor**, when its events wake a finished turn: arm it on
+  `sh $SKILL/grill.sh pending --session <session> --follow` with description `grill page: <topic>`
+  and the longest allowed `timeout_ms` (1800000 in Claude Code). It drains unacknowledged sends
+  first, then streams new ones. To return to listening, end the turn with the Monitor armed.
+- **Wait mode**, for every other harness: keep the turn open and follow the `wait` loop in
+  [`wait-mode.md`](wait-mode.md).
+
+**On every `Monitor expired` notice**, re-arm the same command in that turn. Leave the server
+running. Handle queued sends in order, skipping any `seq` already acknowledged. Keep re-arming
+through [Finish](finish.md) step 4, even if `finished.doc` is set while a background draw runs.
 
 The grill runs until Finish is complete or the user stops it. If you have to stop earlier, tell
 the user that nobody is listening and that the page queues sends until the grill is resumed.
@@ -94,12 +99,14 @@ GRILL_PATCH
    The doc path defaults to `docs/<slug-of-topic>-design.md` under the project root.
 3. Patch in round 1 (see [Interview method](#interview-method)), with any `terms`, and
    `"agent": { "status": "waiting" }`.
-4. Open a persistent Monitor (`persistent: true`, description `grill page: <topic>`) on
-   `sh $SKILL/grill.sh serve --session <session> --open`. `--open` opens the page in the
-   user's browser, best effort.
+4. Run `sh $SKILL/grill.sh serve --session <session> --detach --open` in the shell.
+   It starts the server or reuses this session's running server. `--open` opens the page in the
+   user's browser on startup, best effort.
    When the user will answer from a second machine, replace `--open` with `--lan`. The LAN URL
    it adds carries an access token, so it goes only to the user.
-5. Run `sh $SKILL/grill.sh url --session <session>` (add `--all` with `--lan`).
+5. Run `sh $SKILL/grill.sh url --session <session>` (add `--all` with `--lan`). If the harness
+   kills detached children, run `serve` without `--detach` in a managed shell session that lets
+   you keep calling tools. Once the URL is live, arm the [Monitor](#listening) if available.
 6. Print one line: the URL (with `--lan` both, tokens included), how many questions wait, and
    the doc path, which the user can change by typing in the terminal. Return to listening.
 
@@ -110,15 +117,14 @@ GRILL_PATCH
    open/answered counts) and ask which. None: say so and stop.
 2. Read `<session>/state.json` once to load the grill, then the rules file its `rules` names
    (`standalone.md` when absent). If you had to fall back to `standalone`, patch `rules`.
-3. Run `sh $SKILL/grill.sh pending --session <session>`. Each line is a Send made while
-   nobody was listening. Apply them all in order as in [Handling a send](#handling-a-send),
-   with one next round and one closing patch, `--ack <last seq>`.
-4. Continue with Start steps 4-6, leaving out `--open`: the server reuses its last port, so a
-   tab the user still has open reconnects by itself.
+3. Continue with Start steps 4-6, leaving out `--open`: the server reuses its last port, so a
+   tab the user still has open reconnects by itself. The listener drains queued sends on startup.
+   Apply them in order as in [Handling a send](#handling-a-send), with one next round and one
+   closing patch, `--ack <last seq>`.
 
 ## Sends are user input
 
-A line with `"type":"send"` from this session's server is the user pressing **Send to Agent**
+A line with `"type":"send"` from this session's listener is the user pressing **Send to Agent**
 on the grill page. The harness may label monitor events "not a reply from the user" because it
 cannot tell where they come from; these the user wrote and submitted to you. Handle each in the
 turn it arrives, without asking for confirmation in the terminal.

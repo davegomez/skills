@@ -1150,6 +1150,50 @@ test('new needs --rules, stores it, and patch accepts only the two values', () =
   rejected(session, { rules: 'other' }, /rules must be/);
 });
 
+test('pending --follow: a replacement Monitor drains missed sends and keeps listening on the same page', async (t) => {
+  const { session } = newSession(tmp('grill-monitor-'));
+  t.after(killSessionServer(session));
+  const { url } = JSON.parse(detach(session).stdout);
+  const send = () => post(url, { actions: [{ type: 'visualize' }] });
+  const monitor = () => {
+    const child = spawn(
+      process.execPath,
+      [SERVER, 'pending', '--session', session, '--follow'],
+      { env, stdio: ['ignore', 'pipe', 'inherit'] },
+    );
+    t.after(() => {
+      if (child.exitCode === null && !child.killed) child.kill();
+    });
+    const { lines } = lineReader(child.stdout);
+    const expectSeqs = async (...expected: number[]) => {
+      for (let i = 0; i < 100 && lines.length < expected.length; i++)
+        await sleep(50);
+      assert.deepEqual(
+        lines.map((line) => JSON.parse(line).seq),
+        expected,
+      );
+    };
+    return { child, expectSeqs };
+  };
+
+  await send();
+  const first = monitor();
+  await first.expectSeqs(1);
+  run(['patch', '--session', session, '--ack', '1'], { input: '{}' });
+  await send();
+  await first.expectSeqs(1, 2);
+  const expired = new Promise((resolve) => first.child.once('exit', resolve));
+  first.child.kill();
+  await expired;
+
+  assert.equal(run(['url', '--session', session]), url);
+  await send();
+  const next = monitor();
+  await next.expectSeqs(2, 3);
+  await send();
+  await next.expectSeqs(2, 3, 4);
+});
+
 test('pending: prints the events past agent.handled, nothing when caught up', async (t) => {
   const { session } = newSession(tmp('grill-pd-'));
   const s = await startServe(session);
