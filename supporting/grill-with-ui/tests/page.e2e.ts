@@ -247,11 +247,12 @@ try {
     const body = await response.json();
     const { state = body } = body;
     const [first] = state.questions;
-    state.questions = Array.from({ length: 14 }, (_, i) => ({
+    state.questions = Array.from({ length: 34 }, (_, i) => ({
       ...first,
       id: `q${i + 1}`,
       round: 1,
-      status: 'open',
+      status: i < 20 ? 'answered' : 'open',
+      answer: i < 20 ? first.answer : undefined,
     }));
     await route.fulfill({ response, json: body });
   });
@@ -274,6 +275,25 @@ try {
     !hidden.length,
     hidden.join(' '),
   );
+  await low.locator('#doc textarea').fill('Another answer');
+  await low.locator('#talk textarea').fill('A long message. '.repeat(90));
+  await low.locator('#talk [data-act="add"]').click();
+  for (const width of [1280, 768]) {
+    await low.setViewportSize({ width, height: 480 });
+    check(
+      `long lists, drafts and messages scroll inside the panels at ${width}px`,
+      await low.evaluate(() => {
+        const list = document.getElementById('list')!;
+        list.scrollTop = list.scrollHeight;
+        const bar = document.getElementById('bar')!.getBoundingClientRect();
+        return (
+          list.scrollTop > 0 &&
+          document.documentElement.scrollHeight === innerHeight &&
+          Math.abs(bar.bottom - innerHeight) < 1
+        );
+      }),
+    );
+  }
   await low.close();
 
   await page.goto(url);
@@ -975,6 +995,22 @@ try {
     'feedback is counted, added or only typed',
     (await status()) === '2 staged: visual, +2 messages',
   );
+  await page.setViewportSize({ width: 768, height: 480 });
+  check(
+    'tablet: visual feedback scrolls above the bar, not behind it',
+    await page.evaluate(() => {
+      const visual = document.getElementById('visual')!;
+      visual.scrollTop = visual.scrollHeight;
+      const field = document.querySelector('#visual-talk textarea')!;
+      const bar = document.getElementById('bar')!;
+      return (
+        visual.scrollTop > 0 &&
+        document.documentElement.scrollHeight === innerHeight &&
+        field.getBoundingClientRect().bottom <= bar.getBoundingClientRect().top
+      );
+    }),
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
   await bar('send').click();
   ev = await lastActions(4);
   check(

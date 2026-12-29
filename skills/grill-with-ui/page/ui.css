@@ -1073,8 +1073,11 @@ nav > .g-list-round:first-child {
   .g-switch {
     display: none;
   }
+  /* Keep absolutely positioned screen-reader text inside its scroll container. */
   .g-side,
-  .g-work {
+  .g-work,
+  .g-visual {
+    position: relative;
     overflow: auto;
   }
   .g-work {
@@ -1106,6 +1109,7 @@ nav > .g-list-round:first-child {
   }
   .g-doc,
   .g-thread {
+    position: relative;
     overflow: auto;
   }
   .g-talk {
