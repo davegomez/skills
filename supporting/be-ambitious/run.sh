@@ -73,9 +73,9 @@ gen() { # gen <case> <model> <n> <task>; writes to a temp name, publishes only a
   [[ -f $OUT/$id.md ]] && return 0
   cd /tmp/ambition-runner || return 1
   if [[ $2 == claude ]]; then
-    claude -p --setting-sources project --strict-mcp-config --tools "" --no-session-persistence --model claude-opus-5-5 --effort high --output-format json "/be-ambitious${task:+ $task}" > $t.json 2> $t.err; rc=$?
+    claude -p --setting-sources project --strict-mcp-config --tools "" --no-session-persistence --model claude-opus-5-6 --effort high --output-format json "/be-ambitious${task:+ $task}" > $t.json 2> $t.err; rc=$?
     jq -r 'if .is_error == false and (.result | type) == "string" then .result else empty end' $t.json > $t 2>> $t.err
-    print "model=claude-opus-5-5 effort=high tools=none settings=project(empty) mcp=strict output=json" > $t.meta
+    print "model=claude-opus-5-6 effort=high tools=none settings=project(empty) mcp=strict output=json" > $t.meta
     u=$(jq -r $USAGE_JQ $t.json 2>/dev/null); print -r -- "${u:-cost_usd=unknown}" >> $t.meta
   else
     PI_CODING_AGENT_DIR=/tmp/pi-clean-agent pi -p --no-session -ne -nc -ns -np --no-tools --model openai/gpt-6.1-sol --thinking high --skill /tmp/ambition-skill/be-ambitious "/skill:be-ambitious${task:+ $task}" > $t 2> $t.err; rc=$?
