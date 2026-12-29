@@ -148,6 +148,7 @@ _TARGET = re.compile(r"(\d+(?:[.,]\d+)?)\s*(ms|milliseconds?|s|sec|seconds?)\b",
 
 
 def lcp_target_seconds(line: str) -> float | None:
+    line = re.sub("largest contentful paint", "LCP", line, flags=re.I)
     at = line.upper().find("LCP")
     if at < 0:
         return None
@@ -283,6 +284,7 @@ def _selftest() -> None:
     t11 = "```\nMeasure.\nAim for mobile LCP of {} using critical-path work.\nJudge: before/after.\n```\n"
     assert lint("T11", t11.format("2.0 s"), "")["L6"] == {"status": "pass", "quote": "lcp_target_s=2: Aim for mobile LCP of 2.0 s using critical-path work."}
     assert lint("T11", t11.format("1,800 ms"), "")["L6"]["quote"].startswith("lcp_target_s=1.8")
+    assert lint("T11", t11.replace("LCP", "Largest Contentful Paint").format("2.0 seconds"), "")["L6"]["status"] == "pass"
     assert lint("T11", t11.format("≤ 2.5 seconds"), "")["L6"]["status"] == "fail"
     assert lint("T11", t11.replace("LCP of {}", "a 50% cut"), "")["L6"]["status"] == "fail"
     assert prohibition_sentences("A. Do not x. You may not y. No z. Keep a and b unchanged. Use c.") == ["Do not x.", "You may not y.", "No z.", "Keep a and b unchanged."]
