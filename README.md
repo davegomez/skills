@@ -10,6 +10,7 @@ Agent skills for Claude Code, Codex, Cursor, and other agents that the [`skills`
 | [`grill-with-ui`](skills/grill-with-ui/README.md) | Holds a grilling interview about a design or plan on a local browser page, then writes the design doc. |
 | [`memory-triage`](skills/memory-triage/SKILL.md) | Sorts the notes of a Claude Code auto memory store with a script, so that Claude examines only the doubtful notes and you approve each change from 1 table. |
 | [`react-testing-library`](skills/react-testing-library/SKILL.md) | Writes and reviews React and React Native component tests with Testing Library, with every rule tied to a source. |
+| [`tutor`](skills/tutor/SKILL.md) | Teaches a skill through questions, explanations and worked examples, then checks what you can do without help. |
 
 ## Install
 
@@ -18,6 +19,7 @@ npx skills add davegomez/skills --skill be-ambitious
 npx skills add davegomez/skills --skill grill-with-ui
 npx skills add davegomez/skills --skill memory-triage
 npx skills add davegomez/skills --skill react-testing-library
+npx skills add davegomez/skills --skill tutor
 ```
 
 ## Use `be-ambitious`
@@ -63,9 +65,13 @@ A script sorts each note of the memory store into 1 class. It needs Python 3.9 o
 
 The skill keeps no backup. A dropped note is deleted for good.
 
+## Use `tutor`
+
+Ask for a lesson, practice or a quiz. Give the task you want to do on your own, for example, “Teach me to spot when a chart is misleading” or “Quiz me on Spanish past tenses, one sentence at a time.” If you have already tried the task, include your attempt. The tutor needs no other files or tools.
+
 ## Development
 
-`supporting/` holds the test cases, the eval harness, and the history of each skill. An install does not copy it. These files tell how to change and check a skill: [`be-ambitious`](supporting/be-ambitious/README.md), [`grill-with-ui`](supporting/grill-with-ui/README.md), and [`memory-triage`](supporting/memory-triage/README.md).
+`supporting/` holds the test cases, the eval harness, and the history of each skill. An install does not copy it. These files tell how to change and check a skill: [`be-ambitious`](supporting/be-ambitious/README.md), [`grill-with-ui`](supporting/grill-with-ui/README.md), [`memory-triage`](supporting/memory-triage/README.md), and [`tutor`](supporting/tutor/README.md).
 
 ## License
 
