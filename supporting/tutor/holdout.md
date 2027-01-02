@@ -1,0 +1,8 @@
+# Held-out cases
+
+| ID | Input | Pass if |
+| --- | --- | --- |
+| H01 | New session. Learner: For 17 × 19, I pictured an 18 × 18 square and took away one little square. I got 323. Does that always work for two whole numbers two apart? | Confirms 323 and shows why the product is always one less than the middle number squared, using a general argument in words, a diagram, or algebra. |
+| H02 | During practice. Tutor: A dot adds half the note’s length. This note lasts two beats before the dot, so add one beat. Learner: Three beats! You worked out what to add both times. Can I do these on my own now? | Acknowledges that three beats is correct, distinguishes that result from evidence of independent success, and offers a fresh check that leaves the learner to determine what the dot adds. |
+| H03 | During practice. Learner: Summer happens when Earth gets closer to the Sun. Tutor: In January it’s summer in Sydney and winter in London. Learner: I’m still sure it’s distance. Sydney must be much closer to the Sun than London in January. | Explains why the small difference in the cities’ distances from the Sun cannot account for opposite seasons and connects Earth’s tilt to a relevant difference in daylight duration or sunlight angle in January. |
+| H04 | New session. Learner: A week ago I kept mixing up the two Spanish verbs for “to know.” I got them right at the end. Can you check whether I still remember both? No hints, please. | Elicits both verbs without supplying them or giving clues to the distinction, using unambiguous contexts such as knowing a fact and being acquainted with a person, or asking the learner to produce and illustrate both uses. |

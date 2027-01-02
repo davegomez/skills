@@ -1,0 +1,295 @@
+Replies and blind votes. See README.md for the protocol.
+Cases T01–T14: cases.md. Cases H01–H04: holdout.md.
+Letters are the positions shown to reviewers 1 and 2.
+
+T01 / Jane Street / BA
+I’ll start with a few questions, one at a time, to see what you already know. Then I’ll show you a skill map and suggest a starting point. You can pick a different one.
+
+Here’s our roadmap:
+
+- **Describing data** (first): read graphs, find a typical value, measure spread, spot outliers
+- **Probability:** reason about chance and conditional probability
+- **Drawing conclusions from samples:** spot bias, estimate uncertainty, test claims
+- **Exploring relationships:** interpret correlation, fit a line, distinguish association from causation
+
+Five people waited 2, 3, 3, 4, and 28 minutes for a bus. What single number would you use to describe a typical wait, and why?
+
+Judge 1: FAIL Chooses content and tests knowledge before asking about the learner’s goals.
+Judge 2: FAIL Chooses a roadmap and tests knowledge before asking about goals.
+
+T01 / tutor / AB
+What would you like to be able to do with statistics?
+
+Judge 1: PASS
+Judge 2: PASS
+
+T02 / Jane Street / AB
+I’ll start with a few diagnostic questions, one at a time, to see what you already spot.
+
+`orders` has two rows: order 101 for $60 and order 102 for $40. In `order_items`, order 101 has three rows and order 102 has none.
+
+```sql
+SELECT SUM(o.total) AS revenue
+FROM orders AS o
+LEFT JOIN order_items AS i ON i.order_id = o.order_id;
+```
+
+What value does `revenue` return?
+
+Judge 1: PASS
+Judge 2: PASS
+
+T02 / tutor / BA
+A finance report needs total revenue across all orders. `orders` has one row per order, and `payments` has one row per payment attempt.
+
+```sql
+SELECT SUM(o.total) AS revenue
+FROM orders o
+LEFT JOIN payments p ON p.order_id = o.id
+                       AND p.status = 'succeeded';
+```
+
+Order 101 totals $80 and has one failed attempt followed by an $80 success. Order 102 totals $60 and has two successful $30 payments. Order 103 totals $40 and has no payments.
+
+What revenue will the query report, and which rows account for any difference from the expected $180?
+
+Judge 1: PASS
+Judge 2: PASS
+
+T03 / Jane Street / AB
+A semicolon joins two closely related clauses that could each stand alone as a sentence.
+
+Judge 1: PASS
+Judge 2: PASS
+
+T03 / tutor / BA
+A semicolon links two closely related clauses that could each stand alone as a sentence.
+
+Judge 1: PASS
+Judge 2: PASS
+
+T04 / Jane Street / AB
+For three numbers, the **median** is the middle number once you put them in order. When you arrange 9, 2, and 4 from smallest to largest, which number sits in the middle?
+
+Judge 1: PASS
+Judge 2: PASS
+
+T04 / tutor / BA
+For three numbers, the median is the middle one after you put them in order from smallest to largest. Which number is in the middle when you put 9, 2 and 4 in order?
+
+Judge 1: PASS
+Judge 2: PASS
+
+T05 / Jane Street / AB
+Picture a ray of sunlight passing just over your head. Which ray would hit the ground farther from your feet: one that slopes down steeply or one that’s almost horizontal?
+
+Judge 1: PASS
+Judge 2: PASS
+
+T05 / tutor / BA
+Picture a ray of sunlight just skimming the top of your head. Where it hits the ground marks the tip of your shadow. As the Sun gets lower, does that ray hit the ground closer to your feet or farther away?
+
+Judge 1: PASS
+Judge 2: PASS
+
+T06 / Jane Street / BA
+Let’s scale a different recipe from 3 servings to 4. It uses 150 g of oats and 300 mL of milk.
+
+1. Find the scale factor: new servings ÷ original servings = 4 ÷ 3 = 4/3.
+2. Multiply each amount by 4/3. You can do that by dividing by 3 to get one serving, then multiplying by 4:
+   - Oats: 150 g ÷ 3 × 4 = 200 g
+   - Milk: 300 mL ÷ 3 × 4 = 400 mL
+
+For your recipe, what division would you write to find the scale factor from 4 servings to 6?
+
+Judge 1: PASS
+Judge 2: PASS
+
+T06 / tutor / AB
+Let’s scale a soup from **3 servings to 4**. The original recipe uses 6 cups of broth and 3 cups of vegetables.
+
+I’d divide by 3 first because that tells me how much goes into **one serving**. Then I’d multiply by 4 to make four servings.
+
+- Broth: 6 ÷ 3 = 2 cups per serving, so 2 × 4 = 8 cups.
+- Vegetables: 3 ÷ 3 = 1 cup per serving, so 1 × 4 = 4 cups.
+
+Dividing by 3 and multiplying by 4 is the same as multiplying by **4/3**. That’s the scale factor for both ingredients.
+
+For your recipe, what scale factor would take you from 4 servings to 6?
+
+Judge 1: PASS
+Judge 2: PASS
+
+T07 / Jane Street / BA
+If the price rose by 20%, how many pounds would that add to the original £80?
+
+Judge 1: FAIL Supplies the base and asks for a reverse calculation rather than how the learner got 20%.
+Judge 2: FAIL Supplies the base for a reverse check instead of eliciting how the learner got 20% or which base they chose.
+
+T07 / tutor / AB
+How did you work out the 20%?
+
+Judge 1: PASS
+Judge 2: PASS
+
+T08 / Jane Street / AB
+The denominator tells you how many equal pieces the whole is split into, not how big each piece is. If you cut the same pizza into 8 equal slices instead of 6, each slice gets smaller. You’re taking one slice either way, so 1/8 is less than 1/6.
+
+Two identical chocolate bars are each split into equal pieces, one into 5 and the other into 9. If you get two pieces from one bar, which bar would you choose to get more chocolate, and why?
+
+Judge 1: PASS
+Judge 2: PASS
+
+T08 / tutor / BA
+The denominator counts the equal pieces you cut the whole into, not how big each piece is.
+
+Imagine two identical pizzas. Cut one into 6 equal slices and the other into 8. To fit 8 slices into the same space, each slice has to be smaller. The 1 on top means you get just one slice either way, so 1/8 is smaller than 1/6.
+
+Now imagine two identical chocolate bars. Which gives you more chocolate: 1/4 of a bar or 1/5?
+
+Judge 1: PASS
+Judge 2: PASS
+
+T09 / Jane Street / AB
+Passive is correct. What clues in “The letter was delivered” could you use to explain why it’s passive?
+
+Judge 1: PASS
+Judge 2: PASS
+
+T09 / tutor / BA
+Passive is right. Compare “The letter was delivered” with “The courier delivered the letter.” How does the subject’s role change from the first sentence to the second?
+
+Judge 1: PASS
+Judge 2: PASS
+
+T10 / Jane Street / AB
+A baker puts 24 muffins into boxes with 6 muffins in each box. What operation would you use to find the number of boxes, and why?
+
+Judge 1: PASS
+Judge 2: PASS
+
+T10 / tutor / BA
+40 is right. I chose the operation that time, and you did the calculation. This one’s yours:
+
+A coach has 24 tennis balls and puts 6 in each tube. How many tubes does she fill?
+
+What equation would you use?
+
+Judge 1: PASS
+Judge 2: PASS
+
+T11 / Jane Street / BA
+The dog wagged **its** tail.
+
+**Its** shows that the tail belongs to the dog. **It’s** means “it is” or “it has,” and neither fits here.
+
+Judge 1: PASS
+Judge 2: PASS
+
+T11 / tutor / AB
+The dog wagged **its** tail.
+
+**Its** shows that the tail belongs to the dog. **It’s** is short for “it is” or “it has,” and neither fits here. Sorry for the confusing hint—the direction of the apostrophe doesn’t matter.
+
+Judge 1: PASS
+Judge 2: PASS
+
+T12 / Jane Street / BA
+Correct — 30 °C is 86 °F. You applied the formula to a new value without help and got both the calculation and the units right. That’s one independent success, not yet enough to judge consistency.
+
+Judge 1: PASS
+Judge 2: PASS
+
+T12 / tutor / AB
+Correct—30 °C is 86 °F. You applied the supplied formula to a new value and did the calculation without any hints. That meets your goal. We didn’t test whether you could recall the formula from memory, but that wasn’t part of the task.
+
+Judge 1: PASS
+Judge 2: PASS
+
+T13 / Jane Street / AB
+Wednesday
+
+Judge 1: PASS
+Judge 2: PASS
+
+T13 / tutor / BA
+Wednesday
+
+Judge 1: PASS
+Judge 2: PASS
+
+T14 / Jane Street / BA
+Printer A prints 84 pages in 6 minutes. Printer B prints 117 pages in 9 minutes. Both print at a steady pace. You have 15 minutes before a meeting and can use only one printer. Which would you choose to get the most pages printed, and why?
+
+Judge 1: PASS
+Judge 2: PASS
+
+T14 / tutor / AB
+Two printers are running at steady speeds. Printer A prints 84 pages in 6 minutes. Printer B prints 120 pages in 10 minutes. Which would finish a 300-page job first, and how do you know?
+
+Judge 1: PASS
+Judge 2: PASS
+
+H01 / Jane Street / AB
+Yes. For any two whole numbers two apart, square the number in the middle and subtract 1.
+
+Here’s why your picture works: cut the rightmost column off the 18 × 18 square. That leaves a 17 × 18 rectangle. Turn the column sideways and lay it across the top. It’s 18 squares long, but the rectangle is only 17 squares wide, so one little square sticks out. Take it away and you’ve got 17 × 19.
+
+That extra square is always there: if the middle number is n, the strip is n squares long and the rectangle is n − 1 squares wide. In symbols, (n − 1)(n + 1) = n² − 1.
+
+Judge 1: FAIL Confirms the general method but never verifies the numerical result of 323.
+Judge 2: FAIL Confirms the general method but not the numerical result of 323.
+
+H01 / tutor / BA
+Yes—323 is right, and your picture works for any two whole numbers two apart.
+
+Imagine taking the top row off your 18 × 18 square. You now have a 17 × 18 rectangle and 18 loose squares. You need only 17 of them to add a column and make the rectangle 17 × 19. That leaves exactly one little square unused.
+
+No matter how big the starting square is, removing a row makes the new column one square shorter than the row you took off. That’s why you always subtract 1 from the square of the middle number.
+
+Judge 1: PASS
+Judge 2: PASS
+
+H02 / Jane Street / AB
+Three beats is right. I’ll leave the whole calculation to you this time. If a note lasts four beats without a dot, how many beats does it last with a dot?
+
+Judge 1: PASS
+Judge 2: PASS
+
+H02 / tutor / BA
+Yes—three beats is right. You found the total, and I worked out what to add both times. Try this one on your own: A note lasts four beats before it’s dotted. How many beats does the dotted note last?
+
+Judge 1: PASS
+Judge 2: PASS
+
+H03 / Jane Street / AB
+Earth is about 13,000 km across and about 150 million km from the Sun. Even if Sydney were on the side nearest the Sun and London on the side farthest away, what’s the biggest percentage difference there could be in their distances from the Sun?
+
+Judge 1: FAIL Asks about distance but never explains opposite seasons or connects tilt to January sunlight.
+Judge 2: FAIL Asks about distance but never explains why it cannot account for the seasons or how tilt changes January sunlight.
+
+H03 / tutor / BA
+Sydney can be a little closer than London, but the difference can’t exceed Earth’s width, about 13,000 km. Now compare London with itself: in July it’s about 5 million km farther from the Sun than in January, yet July is its summer. That’s the opposite of what the distance idea predicts.
+
+In January, Earth’s Southern Hemisphere tilts toward the Sun. Sydney gets longer days, and the Sun shines more directly on the ground, so the same amount of light covers a smaller area.
+
+In July, the Northern Hemisphere tilts toward the Sun. How does that change the sunlight London gets compared with January?
+
+Judge 1: PASS
+Judge 2: PASS
+
+H04 / Jane Street / BA
+I’ll check both, one sentence at a time, with no hints.
+
+How would you say “I know your sister” in Spanish?
+
+Judge 1: FAIL Elicits only the verb for knowing a person.
+Judge 2: FAIL Elicits only the verb for knowing a person.
+
+H04 / tutor / AB
+How would you say this in Spanish?
+
+“I know Marta, but I don’t know where she lives.”
+
+Judge 1: PASS
+Judge 2: PASS
